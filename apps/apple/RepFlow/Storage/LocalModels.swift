@@ -178,11 +178,27 @@ final class DeletedWorkout {
     /// 沿用被删训练的结束交接标记，删除后重复的结束消息仍能认出来
     var endHandoffReceived: Bool
 
+    /// nil 是旧版删除标记，由保留的手表组 ID 识别来源；收到手表回执后置为 false。
+    var pendingWatchDeletion: Bool?
+
     init(workoutID: UUID, userID: UUID, revision: Int32, endHandoffReceived: Bool) {
         self.workoutID = workoutID
         self.userID = userID
         self.revision = revision
         self.endHandoffReceived = endHandoffReceived
+    }
+}
+
+/// 收到过的手表组 ID 及所属训练，供手表补发去重。组或训练删掉后仍保留，挡住旧补发把它恢复；
+/// 不过期，退出登录也不清。不存原始消息内容
+@Model
+final class SetIDRecord {
+    @Attribute(.unique) var setID: UUID
+    var workoutID: UUID
+
+    init(setID: UUID, workoutID: UUID) {
+        self.setID = setID
+        self.workoutID = workoutID
     }
 }
 

@@ -1,12 +1,16 @@
 import Combine
 import Foundation
 
-/// 页面骨架的本地数据；不编码为 Watch v1 自动计次消息，也不创建同步任务。
+/// 历史手动组没有训练消息，读取旧快照时保持本地记录。
 struct ManualTrainingSet: Codable, Identifiable {
     var id = UUID()
     let exerciseID: String
     let startedAt: Date
     var endedAt: Date?
+    var message: TrainingMessage?
+    var automaticCurl: Bool?
+    var frozenEstimate: Int?
+    var interruption: String?
     var reps = 0
 }
 
@@ -18,6 +22,14 @@ struct ManualWorkout: Codable, Identifiable {
     var sets: [ManualTrainingSet] = []
     var candidate: ManualTrainingSet?
 
+    var endMessage: TrainingMessage?
+
+    var readyMessages: [TrainingMessage] {
+        let groups = sets.compactMap(\.message).filter { $0.delivery != .delivered }
+        if groups.isEmpty, let endMessage, endMessage.delivery != .delivered { return [endMessage] }
+        return groups
+    }
+
     var totalReps: Int { sets.reduce(0) { $0 + $1.reps } }
 }
 
@@ -25,6 +37,8 @@ struct ManualTrainingSnapshot: Codable {
     var version = 1
     var workouts: [ManualWorkout] = []
     var currentID: UUID?
+    /// 只保留已执行删除的 ID。另一块配对手表不能替原表确认一个未知 ID。
+    var deletedWorkoutIDs: Set<UUID>?
 }
 
 final class ManualTraining: ObservableObject {
@@ -33,6 +47,7 @@ final class ManualTraining: ObservableObject {
     @Published private(set) var snapshot = ManualTrainingSnapshot()
     @Published private(set) var errorMessage = ""
     @Published private(set) var storageReady = false
+    var outboxChanged: (() -> Void)?
     private let fileURL: URL
     private let write: (Data, URL) throws -> Void
 
@@ -87,16 +102,24 @@ final class ManualTraining: ObservableObject {
             snapshot = loaded
             storageReady = true
             errorMessage = ""
+            outboxChanged?()
         } catch {
             storageReady = false
             errorMessage = "读取手表训练记录失败，原文件已保留。请重试：\(error.localizedDescription)"
         }
     }
 
-    func startSet(exerciseID: String, at date: Date = Date()) {
+    func startSet(exerciseID: String, automaticCurl: Bool? = nil, at date: Date = Date()) {
         guard storageReady, phase == .choose || phase == .rest,
             ExerciseCatalog.exercise(id: exerciseID) != nil
         else { return }
+        guard automaticCurl != true || exerciseID == "dumbbell_curl" else { return }
+        if let automaticCurl, let first = current?.sets.first,
+            (first.message != nil) != automaticCurl
+        {
+            errorMessage = "请先结束本次训练，再切换记录方式。"
+            return
+        }
         var next = snapshot
         if current == nil {
             let workout = ManualWorkout(startedAt: date, timeZone: TimeZone.current.identifier)
@@ -106,17 +129,36 @@ final class ManualTraining: ObservableObject {
         guard let index = next.workouts.firstIndex(where: { $0.id == next.currentID }) else {
             return
         }
-        next.workouts[index].candidate = ManualTrainingSet(exerciseID: exerciseID, startedAt: date)
+        next.workouts[index].candidate = ManualTrainingSet(
+            exerciseID: exerciseID, startedAt: date,
+            automaticCurl: automaticCurl == true ? true : nil)
         persist(next)
     }
 
     func endSet(at date: Date = Date()) {
-        guard phase == .active, let candidate = current?.candidate else { return }
+        guard phase == .active, let candidate = current?.candidate, candidate.automaticCurl != true
+        else { return }
         guard date >= candidate.startedAt else {
             clockError()
             return
         }
         updateCurrent { $0.candidate?.endedAt = date }
+    }
+
+    func freezeCurl(setID: UUID, estimate: Int, at end: Date, interruption: String? = nil) {
+        guard phase == .active, let candidate = current?.candidate, candidate.id == setID,
+            candidate.automaticCurl == true, (0...Int(Int32.max)).contains(estimate)
+        else { return }
+        guard end >= candidate.startedAt else {
+            clockError()
+            return
+        }
+        updateCurrent {
+            $0.candidate?.endedAt = end
+            $0.candidate?.frozenEstimate = estimate
+            $0.candidate?.interruption = interruption
+            $0.candidate?.reps = min(estimate, 9999)
+        }
     }
 
     func adjustReps(by delta: Int) {
@@ -126,11 +168,28 @@ final class ManualTraining: ObservableObject {
         updateCurrent { $0.candidate?.reps += delta }
     }
 
-    func saveSet() {
-        guard phase == .review, let candidate = current?.candidate else { return }
+    func saveSet(estimatedRepCount: Int? = nil) {
+        guard phase == .review, let current, var candidate = current.candidate else { return }
         guard (1...9999).contains(candidate.reps) else {
             errorMessage = "0 次不能保存，请增加次数或放弃本组。"
             return
+        }
+        let estimate = candidate.frozenEstimate ?? estimatedRepCount
+        guard candidate.automaticCurl != true || candidate.frozenEstimate != nil else { return }
+        // v1 的结束清单必须包含全部组。同次训练不能混合手动组和自动组。
+        if let first = current.sets.first, (first.message == nil) != (estimate == nil) {
+            errorMessage = "请结束本次训练，再切换记录方式。"
+            return
+        }
+        if let estimate {
+            do {
+                guard current.sets.count < 1000 else { throw MessageError.limit }
+                candidate.message = try TrainingMessage.saved(
+                    candidate, in: current, estimate: estimate)
+            } catch {
+                errorMessage = error.localizedDescription
+                return
+            }
         }
         updateCurrent {
             $0.sets.append(candidate)
@@ -156,10 +215,20 @@ final class ManualTraining: ObservableObject {
             clockError()
             return
         }
-        // 放弃候选和结束训练一起写入，失败时两者都保留原状态。
+        let endMessage: TrainingMessage?
+        do {
+            endMessage =
+                current.sets.first?.message == nil
+                ? nil : try TrainingMessage.ended(current, at: date)
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+        // 结束消息和结束状态同时落盘，是否可投递由组 ack 推导。
         updateCurrent {
             $0.candidate = nil
             $0.endedAt = date
+            $0.endMessage = endMessage
         }
     }
 
@@ -169,6 +238,39 @@ final class ManualTraining: ObservableObject {
         next.currentID = nil
         persist(next)
     }
+
+    func applyDeletion(_ id: UUID) -> Bool {
+        guard storageReady else { return false }
+        if snapshot.deletedWorkoutIDs?.contains(id) == true { return true }
+        guard let index = snapshot.workouts.firstIndex(where: { $0.id == id }) else { return false }
+        var next = snapshot
+        next.workouts.remove(at: index)
+        if next.currentID == id { next.currentID = nil }
+        if next.deletedWorkoutIDs == nil { next.deletedWorkoutIDs = [] }
+        next.deletedWorkoutIDs?.insert(id)
+        return persist(next)
+    }
+
+    func updateDelivery(workoutID: UUID, setID: UUID?, to status: TrainingMessage.Delivery) {
+        var next = snapshot
+        guard let w = next.workouts.firstIndex(where: { $0.id == workoutID }) else { return }
+        if let setID {
+            guard let i = next.workouts[w].sets.firstIndex(where: { $0.id == setID }),
+                let message = next.workouts[w].sets[i].message,
+                message.delivery != .delivered, message.delivery != status
+            else { return }
+            next.workouts[w].sets[i].message?.delivery = status
+        } else {
+            guard let message = next.workouts[w].endMessage,
+                message.delivery != .delivered, message.delivery != status,
+                next.workouts[w].sets.allSatisfy({ $0.message?.delivery == .delivered })
+            else { return }
+            next.workouts[w].endMessage?.delivery = status
+        }
+        persist(next)
+    }
+
+    func reportInvalidMessage(_ error: Error) { errorMessage = error.localizedDescription }
 
     private func updateCurrent(_ change: (inout ManualWorkout) -> Void) {
         guard let index = snapshot.workouts.firstIndex(where: { $0.id == snapshot.currentID })
@@ -180,14 +282,18 @@ final class ManualTraining: ObservableObject {
         persist(next)
     }
 
-    private func persist(_ next: ManualTrainingSnapshot) {
-        guard storageReady else { return }
+    @discardableResult
+    private func persist(_ next: ManualTrainingSnapshot) -> Bool {
+        guard storageReady else { return false }
         do {
             try write(JSONEncoder().encode(next), fileURL)
             snapshot = next
             errorMessage = ""
+            outboxChanged?()
+            return true
         } catch {
             errorMessage = "保存失败，当前内容已保留。请重试刚才的操作：\(error.localizedDescription)"
+            return false
         }
     }
 
