@@ -35,6 +35,43 @@ final class CurlRepCounterTests: XCTestCase {
         }
     }
 
+    func testConfirmedRepsIncludeOrderedTimingAndAmplitude() {
+        lift()
+        lower()
+        lift()
+        lower()
+
+        XCTAssertEqual(counter.reps.count, 2)
+        XCTAssertEqual(counter.metrics.map(\.index), [1, 2])
+        for (rep, metric) in zip(counter.reps, counter.metrics) {
+            XCTAssertLessThan(rep.startedAt, rep.peakAt)
+            XCTAssertLessThan(rep.peakAt, rep.endedAt)
+            XCTAssertTrue(metric.isValid)
+            XCTAssertEqual(metric.duration, rep.endedAt - rep.startedAt, accuracy: 0.001)
+            XCTAssertGreaterThan(metric.amplitudeDegrees, 25)
+        }
+        XCTAssertLessThan(counter.reps[0].endedAt, counter.reps[1].startedAt)
+    }
+
+    func testRepAnalysisShortStableAndFatiguedGroups() throws {
+        let steady = RepMetric(index: 1, liftSeconds: 0.5, lowerSeconds: 0.5, amplitudeDegrees: 80)
+        XCTAssertNil(RepAnalysis(metrics: [steady, steady]))
+        let stable = try XCTUnwrap(RepAnalysis(metrics: Array(repeating: steady, count: 3)))
+        XCTAssertEqual(stable.tempoVariation, 0, accuracy: 0.0001)
+        XCTAssertEqual(stable.hint, "节奏稳定")
+
+        let shallow = RepMetric(index: 3, liftSeconds: 0.5, lowerSeconds: 0.5, amplitudeDegrees: 60)
+        let amplitude = try XCTUnwrap(RepAnalysis(metrics: [steady, steady, shallow]))
+        XCTAssertEqual(amplitude.amplitudeChange, -0.25, accuracy: 0.0001)
+        XCTAssertTrue(amplitude.hint.contains("幅度下降"))
+
+        let slow = RepMetric(index: 3, liftSeconds: 0.7, lowerSeconds: 0.8, amplitudeDegrees: 80)
+        let tempo = try XCTUnwrap(RepAnalysis(metrics: [steady, steady, slow]))
+        XCTAssertEqual(tempo.durationChange, 0.5, accuracy: 0.0001)
+        XCTAssertGreaterThan(tempo.tempoVariation, 0)
+        XCTAssertTrue(tempo.hint.contains("用时增加"))
+    }
+
     func testTopHoldAndPartialReturnDoNotCount() {
         lift()
         append(rate: 0, frames: 40)
@@ -84,6 +121,7 @@ final class CurlRepCounterTests: XCTestCase {
         tick = 0
         XCTAssertEqual(counter.count, 0)
         XCTAssertEqual(counter.gapCount, 0)
+        XCTAssertTrue(counter.metrics.isEmpty)
         lift()
         lower()
         XCTAssertEqual(counter.finish(), 1)

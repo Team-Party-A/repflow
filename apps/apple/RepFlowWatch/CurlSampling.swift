@@ -15,6 +15,7 @@ final class CurlSampling: NSObject, ObservableObject, HKWorkoutSessionDelegate {
     private(set) var hasSample = false
     private(set) var setID: UUID?
     private var counter = CurlRepCounter()
+    var metrics: [RepMetric] { counter.metrics }
     private let motion = CMMotionManager()
     private let health = HKHealthStore()
     private var session: HKWorkoutSession?

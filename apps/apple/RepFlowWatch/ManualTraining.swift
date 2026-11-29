@@ -11,6 +11,7 @@ struct ManualTrainingSet: Codable, Identifiable {
     var automaticCurl: Bool?
     var frozenEstimate: Int?
     var interruption: String?
+    var repMetrics: [RepMetric]?
     var reps = 0
 }
 
@@ -145,7 +146,10 @@ final class ManualTraining: ObservableObject {
         updateCurrent { $0.candidate?.endedAt = date }
     }
 
-    func freezeCurl(setID: UUID, estimate: Int, at end: Date, interruption: String? = nil) {
+    func freezeCurl(
+        setID: UUID, estimate: Int, at end: Date, interruption: String? = nil,
+        metrics: [RepMetric] = []
+    ) {
         guard phase == .active, let candidate = current?.candidate, candidate.id == setID,
             candidate.automaticCurl == true, (0...Int(Int32.max)).contains(estimate)
         else { return }
@@ -157,6 +161,7 @@ final class ManualTraining: ObservableObject {
             $0.candidate?.endedAt = end
             $0.candidate?.frozenEstimate = estimate
             $0.candidate?.interruption = interruption
+            $0.candidate?.repMetrics = metrics.isEmpty ? nil : metrics
             $0.candidate?.reps = min(estimate, 9999)
         }
     }

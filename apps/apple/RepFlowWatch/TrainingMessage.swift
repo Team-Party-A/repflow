@@ -44,17 +44,25 @@ struct TrainingMessage: Codable {
         guard let end = set.endedAt, workout.startedAt <= set.startedAt, set.startedAt <= end,
             (0...Int(Int32.max)).contains(estimate), (1...9999).contains(set.reps)
         else { throw MessageError.invalid }
-        return try Self(
-            .setSaved, set.id,
-            [
-                "workout_id": workout.id.uuidString.lowercased(),
-                "set_id": set.id.uuidString.lowercased(),
-                "started_at": timestamp(workout.startedAt), "time_zone": workout.timeZone,
-                "set_started_at": timestamp(set.startedAt), "set_ended_at": timestamp(end),
-                "set_index": workout.sets.count + 1, "exercise_id": set.exerciseID,
-                "final_rep_count": set.reps, "estimated_rep_count": estimate,
-                "record_source": "automatic", "weight_grams": NSNull(),
-            ])
+        var fields: [String: Any] = [
+            "workout_id": workout.id.uuidString.lowercased(),
+            "set_id": set.id.uuidString.lowercased(),
+            "started_at": timestamp(workout.startedAt), "time_zone": workout.timeZone,
+            "set_started_at": timestamp(set.startedAt), "set_ended_at": timestamp(end),
+            "set_index": workout.sets.count + 1, "exercise_id": set.exerciseID,
+            "final_rep_count": set.reps, "estimated_rep_count": estimate,
+            "record_source": "automatic", "weight_grams": NSNull(),
+        ]
+        if let metrics = set.repMetrics, !metrics.isEmpty {
+            fields["rep_metrics"] = metrics.map { metric -> [String: Any] in
+                [
+                    "index": metric.index, "lift_seconds": metric.liftSeconds,
+                    "lower_seconds": metric.lowerSeconds,
+                    "amplitude_degrees": metric.amplitudeDegrees,
+                ]
+            }
+        }
+        return try Self(.setSaved, set.id, fields)
     }
 
     static func ended(_ workout: ManualWorkout, at end: Date) throws -> Self {
