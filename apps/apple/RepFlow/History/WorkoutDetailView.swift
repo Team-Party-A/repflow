@@ -13,7 +13,8 @@ struct WorkoutDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var inbox: WatchInbox
     @EnvironmentObject private var uploads: UploadQueue
-    @Query private var matches: [Workout]
+    @Query private var workouts: [Workout]
+    let workoutID: UUID
     /// 一条训练最多一个待发任务，失败原因从这里取
     @Query private var tasks: [UploadTask]
     @State private var savingTemplate = false
@@ -35,15 +36,15 @@ struct WorkoutDetailView: View {
 
     init(userID: UUID, workoutID: UUID) {
         self.userID = userID
-        _matches = Query(
-            filter: #Predicate<Workout> { $0.workoutID == workoutID && $0.userID == userID })
+        self.workoutID = workoutID
+        _workouts = Query(filter: WorkoutStore.owned(by: userID))
         _tasks = Query(
             filter: #Predicate<UploadTask> { $0.workoutID == workoutID && $0.userID == userID })
     }
 
     var body: some View {
         Group {
-            if let workout = matches.first {
+            if let workout = workouts.first(where: { $0.workoutID == workoutID }) {
                 content(of: workout)
             }
         }
@@ -64,14 +65,22 @@ struct WorkoutDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(HistoryFormat.monthDay(workout.startedAt)) 训练")
+                    Text(WorkoutCardSummary.title(for: workout))
                         .font(.system(size: 28, weight: .bold))
                         .foregroundStyle(Palette.text)
                     Text(HistoryFormat.timeSpan(of: workout))
                         .foregroundStyle(Palette.text2)
                 }
                 statusBanner(workout.syncStatus)
-                summary(of: workout)
+                WorkoutCardStats(workout: workout).padding(14).card()
+                ForEach(
+                    WorkoutCardSummary.records(for: workouts, userID: userID)[workoutID] ?? [],
+                    id: \.key
+                ) { record in
+                    Label("个人纪录 · \(record.title)", systemImage: "trophy")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Palette.text)
+                }
                 Button("另存为模板") { savingTemplate = true }
                     .disabled(workout.sets.isEmpty)
                     .sheet(isPresented: $savingTemplate) {
@@ -159,24 +168,6 @@ struct WorkoutDetailView: View {
 
     // MARK: 摘要与组
 
-    private func summary(of workout: Workout) -> some View {
-        HStack {
-            tile("\(workout.exerciseIDs.count)", "个动作")
-            tile("\(workout.sets.count)", "组")
-            tile("\(workout.totalReps)", "动作总次数")
-        }
-        .padding(.vertical, 14)
-        .card()
-    }
-
-    private func tile(_ value: String, _ caption: String) -> some View {
-        VStack(spacing: 2) {
-            Text(value).font(.dataNumber).monospacedDigit().foregroundStyle(Palette.text)
-            Text(caption).font(.footnote).foregroundStyle(Palette.text2)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
     private func group(_ exerciseID: String, of workout: Workout) -> some View {
         let sets = workout.orderedSets.filter { $0.exerciseID == exerciseID }
         return VStack(alignment: .leading, spacing: 8) {
@@ -186,6 +177,9 @@ struct WorkoutDetailView: View {
                 .padding(.top, 6)
             ForEach(Array(sets.enumerated()), id: \.element.setID) { index, set in
                 SetRecordRow(number: index + 1, set: set) { sheet = .edit(setID: set.setID) }
+                if set.recordSource == .automatic, let metrics = set.repMetrics, !metrics.isEmpty {
+                    WorkoutRepDetails(metrics: metrics)
+                }
             }
         }
     }

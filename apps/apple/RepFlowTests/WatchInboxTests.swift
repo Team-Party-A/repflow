@@ -192,6 +192,49 @@ final class WatchInboxTests: XCTestCase {
         XCTAssertEqual(acks[0]["set_id"] as? String, firstSetID)
     }
 
+    func testOptionalRepMetricsArePersistedAndExcludedFromUpload() throws {
+        let row: [String: Any] = [
+            "index": 1, "lift_seconds": 0.45, "lower_seconds": 0.50, "amplitude_degrees": 76.0,
+        ]
+        inbox.receive(
+            setSaved {
+                $0["estimated_rep_count"] = 1
+                $0["rep_metrics"] = [row]
+            })
+        let set = try XCTUnwrap(context.fetch(FetchDescriptor<WorkoutSet>()).first)
+        XCTAssertEqual(set.finalRepCount, 10)
+        XCTAssertEqual(
+            set.repMetrics,
+            [RepMetric(index: 1, liftSeconds: 0.45, lowerSeconds: 0.50, amplitudeDegrees: 76)]
+        )
+        let task = try XCTUnwrap(context.fetch(FetchDescriptor<UploadTask>()).first)
+        XCTAssertFalse(
+            String(decoding: try XCTUnwrap(task.requestSnapshot), as: UTF8.self).contains(
+                "rep_metrics"))
+
+        inbox.receive(setSaved(setID: secondSetID, index: 2))
+        let legacy = try XCTUnwrap(
+            context.fetch(FetchDescriptor<WorkoutSet>()).first { $0.watchSetIndex == 2 })
+        XCTAssertNil(legacy.repMetrics)
+    }
+
+    func testRepMetricsRejectBooleanAndOutOfOrderIndex() throws {
+        for (index, duration) in [(2, 0.5 as Any), (1, true as Any)] {
+            inbox.receive(
+                setSaved {
+                    $0["estimated_rep_count"] = 1
+                    $0["rep_metrics"] = [
+                        [
+                            "index": index, "lift_seconds": duration, "lower_seconds": 0.5,
+                            "amplitude_degrees": 76,
+                        ]
+                    ]
+                })
+        }
+        XCTAssertTrue(try context.fetch(FetchDescriptor<WorkoutSet>()).isEmpty)
+        XCTAssertTrue(sender.sent.isEmpty)
+    }
+
     func testDuplicateSetOnlyAcksAgain() throws {
         inbox.receive(setSaved())
         inbox.receive(setSaved())

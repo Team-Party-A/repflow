@@ -67,6 +67,10 @@
 | estimated_rep_count | 原自动估计的整数，0–2147483647；不能用修正后的最终次数回填；仅作诊断，不影响该组交接 |
 | record_source | 固定 `automatic`；自动计次后人工修正仍是 automatic |
 | weight_grams | v1 手表固定 null，表示未填写；重量录入不是 Watch Must，手机补填后旧补发不得覆盖 |
+| rep_metrics | 可选。按自动计次顺序排列的非空数组，长度等于 estimated_rep_count。每项含从 1 连续递增的整数 index，以及有限正数 lift_seconds（上举秒数）、lower_seconds（下放至计次确认的秒数）、amplitude_degrees（上举角度，度） |
+
+没有逐次数据时省略 `rep_metrics`。修正最终次数后，逐次数组仍对应原自动估计。
+旧版接收方忽略这个新增字段，消息版本仍为 1。手机单独保存这些派生数据，不随训练上传后端。
 
 `set_saved` 只含真实已确认组，不传候选、回放、模板、传感器原始样本或人工标注文件。
 无手表手动录组消息；不支持自动计次时引导手机手动记录。
@@ -175,10 +179,14 @@ ack 仅表示手机已持久化处理，包括已接收的重复消息或已删�
   "set_ended_at": "2026-10-24T10:00:42.000Z",
   "set_index": 1,
   "exercise_id": "dumbbell_curl",
-  "final_rep_count": 10,
-  "estimated_rep_count": 9,
+  "final_rep_count": 3,
+  "estimated_rep_count": 2,
   "record_source": "automatic",
-  "weight_grams": null
+  "weight_grams": null,
+  "rep_metrics": [
+    {"index": 1, "lift_seconds": 0.52, "lower_seconds": 0.38, "amplitude_degrees": 81.5},
+    {"index": 2, "lift_seconds": 0.54, "lower_seconds": 0.41, "amplitude_degrees": 76.2}
+  ]
 }
 ```
 

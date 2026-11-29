@@ -143,6 +143,9 @@ struct ContentView: View {
                     systemImage: "pencil"
                 )
                 .font(.footnote).foregroundStyle(Color("amber"))
+                if let metrics = candidate.repMetrics, !metrics.isEmpty {
+                    WatchRepAnalysis(metrics: metrics)
+                }
                 Text("\(candidate.reps) 次").font(.system(size: 48, weight: .heavy))
                     .fontWidth(.compressed).monospacedDigit().minimumScaleFactor(0.6).lineLimit(1)
                     .accessibilityLabel("最终次数 \(candidate.reps) 次")
@@ -197,12 +200,16 @@ struct ContentView: View {
                 action("结束本组", icon: "stop.fill") {
                     sampling.stop()
                     if case .stopped(let end) = sampling.phase {
-                        training.freezeCurl(setID: candidate.id, estimate: sampling.count, at: end)
+                        training.freezeCurl(
+                            setID: candidate.id, estimate: sampling.count, at: end,
+                            metrics: sampling.metrics)
                     }
                 }
             case .stopped(let end):
                 Button("重试进入核对") {
-                    training.freezeCurl(setID: candidate.id, estimate: sampling.count, at: end)
+                    training.freezeCurl(
+                        setID: candidate.id, estimate: sampling.count, at: end,
+                        metrics: sampling.metrics)
                 }
             case .interrupted(let reason, let end):
                 Label(reason, systemImage: "exclamationmark.triangle").foregroundStyle(
@@ -212,7 +219,7 @@ struct ContentView: View {
                     action("核对已记录次数", icon: "pencil") {
                         training.freezeCurl(
                             setID: candidate.id, estimate: sampling.count, at: end,
-                            interruption: reason)
+                            interruption: reason, metrics: sampling.metrics)
                     }
                 }
                 Button("放弃本组", role: .destructive) { confirmDiscard = true }

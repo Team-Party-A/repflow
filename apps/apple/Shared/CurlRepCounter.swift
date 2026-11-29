@@ -6,6 +6,13 @@ struct CurlRepCounter {
         let gravityG: SIMD3<Double>
     }
 
+    struct Rep {
+        let startedAt: Double
+        let peakAt: Double
+        let endedAt: Double
+        let amplitudeDegrees: Double
+    }
+
     private enum Phase {
         case waitingForQuiet
         case ready
@@ -22,7 +29,8 @@ struct CurlRepCounter {
     private static let assistedReturnFraction = 0.70
     private static let minimumGravityCosine = 0.90
 
-    private(set) var count = 0
+    private(set) var reps: [Rep] = []
+    var count: Int { reps.count }
     private(set) var gapCount = 0
     private var isFinished = false
     private var phase = Phase.waitingForQuiet
@@ -34,6 +42,8 @@ struct CurlRepCounter {
     private var angle = 0.0
     private var highestAngle = 0.0
     private var reachedPeak = false
+    private var liftStartedAt = 0.0
+    private var liftPeakAt = 0.0
 
     mutating func append(_ sample: Sample) {
         guard !isFinished, sample.timestamp.isFinite, sample.timestamp >= 0,
@@ -66,6 +76,8 @@ struct CurlRepCounter {
         case .ready:
             guard smoothRate > Self.quietRate, let previous else { return }
             startGravity = previous.gravityG
+            liftStartedAt = previous.timestamp
+            liftPeakAt = sample.timestamp
             angle = 0
             highestAngle = 0
             reachedPeak = false
@@ -75,7 +87,10 @@ struct CurlRepCounter {
         }
 
         angle += smoothRate * interval
-        highestAngle = max(highestAngle, angle)
+        if angle > highestAngle {
+            highestAngle = angle
+            liftPeakAt = sample.timestamp
+        }
         reachedPeak = reachedPeak || smoothRate >= Self.minimumPeakRate
         guard reachedPeak, highestAngle >= Self.minimumLift else {
             if angle <= 0 { phase = .ready }
@@ -93,7 +108,10 @@ struct CurlRepCounter {
         }
         phase = .ready
         if lastCountTime.map({ sample.timestamp - $0 >= Self.minimumInterval }) ?? true {
-            count += 1
+            reps.append(
+                Rep(
+                    startedAt: liftStartedAt, peakAt: liftPeakAt, endedAt: sample.timestamp,
+                    amplitudeDegrees: highestAngle * 180 / .pi))
             lastCountTime = sample.timestamp
         }
     }
