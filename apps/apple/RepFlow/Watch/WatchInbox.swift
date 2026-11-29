@@ -203,6 +203,7 @@ final class WatchInbox: ObservableObject {
         set.setStartedAt = message.setStartedAt
         set.setEndedAt = message.setEndedAt
         set.watchSetIndex = message.setIndex
+        set.repMetricsData = message.repMetricsData
         try WorkoutStore(context: context, userID: existing?.userID ?? userID).receiveWatchSet(
             set, workoutID: workoutID, startedAt: message.startedAt,
             timeZone: message.timeZone, into: existing)
@@ -334,6 +335,7 @@ struct SetSaved {
     let exerciseID: String
     let finalRepCount: Int
     let estimatedRepCount: Int
+    let repMetricsData: Data?
 
     fileprivate init(_ fields: PayloadFields) throws {
         workoutID = try fields.uuid("workout_id")
@@ -346,6 +348,7 @@ struct SetSaved {
         exerciseID = try fields.string("exercise_id")
         finalRepCount = try fields.int("final_rep_count", in: 1...9999)
         estimatedRepCount = try fields.int("estimated_rep_count", in: 0...Int(Int32.max))
+        repMetricsData = try fields.repMetrics(estimatedCount: estimatedRepCount)
         guard try fields.string("record_source") == "automatic" else {
             throw WatchMessageError.invalid("record_source 不是 automatic")
         }
@@ -410,6 +413,27 @@ private struct PayloadFields {
             range.contains(number.intValue)
         else { throw WatchMessageError.invalid("\(key) 不是 \(range) 内的整数") }
         return number.intValue
+    }
+
+    func repMetrics(estimatedCount: Int) throws -> Data? {
+        guard let value = raw["rep_metrics"] else { return nil }
+        guard let rows = value as? [[String: Any]], !rows.isEmpty, rows.count == estimatedCount
+        else { throw WatchMessageError.invalid("rep_metrics 数量与自动计次不一致") }
+        for (offset, row) in rows.enumerated() {
+            let fields = PayloadFields(raw: row)
+            _ = try fields.int("index", in: (offset + 1)...(offset + 1))
+            for key in ["lift_seconds", "lower_seconds", "amplitude_degrees"] {
+                guard let number = row[key] as? NSNumber,
+                    CFGetTypeID(number) != CFBooleanGetTypeID(),
+                    number.doubleValue.isFinite, number.doubleValue > 0
+                else { throw WatchMessageError.invalid("rep_metrics.\(key) 不是有限正数") }
+            }
+        }
+        let data = try JSONSerialization.data(withJSONObject: rows)
+        guard try JSONDecoder().decode([RepMetric].self, from: data).allSatisfy(\.isValid) else {
+            throw WatchMessageError.invalid("rep_metrics 单次用时超出范围")
+        }
+        return data
     }
 
     func uuid(_ key: String) throws -> UUID {

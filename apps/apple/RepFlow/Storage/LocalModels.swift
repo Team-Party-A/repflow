@@ -94,6 +94,13 @@ final class WorkoutSet {
     var setEndedAt: Date?
     /// 手表首次发来时的序号；position 可被编辑，这个不变
     var watchSetIndex: Int?
+    /// 可选 Data 允许旧 SwiftData 记录按轻量迁移读取。
+    var repMetricsData: Data?
+
+    var repMetrics: [RepMetric]? {
+        guard let repMetricsData else { return nil }
+        return try? JSONDecoder().decode([RepMetric].self, from: repMetricsData)
+    }
 
     init(
         setID: UUID = UUID(), position: Int, exerciseID: String, finalRepCount: Int,

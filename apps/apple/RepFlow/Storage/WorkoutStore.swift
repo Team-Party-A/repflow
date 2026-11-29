@@ -89,6 +89,7 @@ struct WorkoutStore {
                 || set.weightGrams != draft.weightGrams
         else { return }
         try update(workout) { _ in
+            if set.exerciseID != draft.exerciseID { set.repMetricsData = nil }
             set.exerciseID = draft.exerciseID
             set.finalRepCount = draft.reps
             set.weightGrams = draft.weightGrams
