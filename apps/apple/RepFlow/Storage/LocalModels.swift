@@ -37,6 +37,11 @@ final class Workout {
     var uploadStateRaw: String
     /// 后端回执确认过的最高版本，只增不减
     var confirmedRevision: Int32?
+    /// 手表实测，仅供本地详情页展示。
+    var averageHeartRate: Int?
+    var maximumHeartRate: Int?
+    var activeEnergyKcal: Int?
+    var heartRateSeries: Data?
     /// 手表结束消息已处理过；之后重复的结束消息不能覆盖手机上的编辑
     var endHandoffReceived: Bool
     @Relationship(deleteRule: .cascade, inverse: \WorkoutSet.workout)
@@ -101,6 +106,8 @@ final class WorkoutSet {
         guard let repMetricsData else { return nil }
         return try? JSONDecoder().decode([RepMetric].self, from: repMetricsData)
     }
+    var averageHeartRate: Int?
+    var maximumHeartRate: Int?
 
     init(
         setID: UUID = UUID(), position: Int, exerciseID: String, finalRepCount: Int,

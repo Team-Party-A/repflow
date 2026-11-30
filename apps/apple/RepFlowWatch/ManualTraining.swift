@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import WatchKit
 
 /// 历史手动组没有训练消息，读取旧快照时保持本地记录。
 struct ManualTrainingSet: Codable, Identifiable {
@@ -12,6 +13,7 @@ struct ManualTrainingSet: Codable, Identifiable {
     var frozenEstimate: Int?
     var interruption: String?
     var repMetrics: [RepMetric]?
+    var vitals: WorkoutVitals?
     var reps = 0
 }
 
@@ -23,6 +25,8 @@ struct ManualWorkout: Codable, Identifiable {
     var sets: [ManualTrainingSet] = []
     var candidate: ManualTrainingSet?
 
+    var rest: RestCountdown?
+    var vitals: WorkoutVitals?
     var endMessage: TrainingMessage?
 
     var readyMessages: [TrainingMessage] {
@@ -49,6 +53,9 @@ final class ManualTraining: ObservableObject {
     @Published private(set) var errorMessage = ""
     @Published private(set) var storageReady = false
     var outboxChanged: (() -> Void)?
+    private let playRestAlert: ((WKHapticType) -> Void)?
+    private var restWakeup: DispatchWorkItem?
+    private var secondRestTap: DispatchWorkItem?
     private let fileURL: URL
     private let write: (Data, URL) throws -> Void
 
@@ -59,12 +66,14 @@ final class ManualTraining: ObservableObject {
 
     init(
         fileURL: URL = ManualTraining.defaultFileURL,
+        playRestAlert: ((WKHapticType) -> Void)? = nil,
         write: @escaping (Data, URL) throws -> Void = { data, url in
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
         }
     ) {
+        self.playRestAlert = playRestAlert
         self.fileURL = fileURL
         self.write = write
         reload()
@@ -102,9 +111,11 @@ final class ManualTraining: ObservableObject {
             }
             snapshot = loaded
             storageReady = true
+            scheduleRestAlert()
             errorMessage = ""
             outboxChanged?()
         } catch {
+            restWakeup?.cancel()
             storageReady = false
             errorMessage = "读取手表训练记录失败，原文件已保留。请重试：\(error.localizedDescription)"
         }
@@ -130,6 +141,7 @@ final class ManualTraining: ObservableObject {
         guard let index = next.workouts.firstIndex(where: { $0.id == next.currentID }) else {
             return
         }
+        next.workouts[index].rest = nil
         next.workouts[index].candidate = ManualTrainingSet(
             exerciseID: exerciseID, startedAt: date,
             automaticCurl: automaticCurl == true ? true : nil)
@@ -173,7 +185,9 @@ final class ManualTraining: ObservableObject {
         updateCurrent { $0.candidate?.reps += delta }
     }
 
-    func saveSet(estimatedRepCount: Int? = nil) {
+    func saveSet(
+        estimatedRepCount: Int? = nil, vitals: WorkoutVitals? = nil, at date: Date = Date()
+    ) {
         guard phase == .review, let current, var candidate = current.candidate else { return }
         guard (1...9999).contains(candidate.reps) else {
             errorMessage = "0 次不能保存，请增加次数或放弃本组。"
@@ -186,6 +200,7 @@ final class ManualTraining: ObservableObject {
             errorMessage = "请结束本次训练，再切换记录方式。"
             return
         }
+        candidate.vitals = vitals
         if let estimate {
             do {
                 guard current.sets.count < 1000 else { throw MessageError.limit }
@@ -198,7 +213,59 @@ final class ManualTraining: ObservableObject {
         }
         updateCurrent {
             $0.sets.append(candidate)
+            $0.rest = RestCountdown(start: date)
             $0.candidate = nil
+        }
+    }
+
+    func adjustRest(by seconds: Int) {
+        guard current?.rest != nil else { return }
+        updateCurrent { $0.rest?.adjust(seconds) }
+    }
+
+    func clearRest() { updateCurrent { $0.rest = nil } }
+
+    // 由持有整次训练的模型调度，落腕或页面重建时沿用已保存的截止时间。
+    private func scheduleRestAlert(minimumDelay: TimeInterval = 0) {
+        restWakeup?.cancel()
+        guard playRestAlert != nil, let rest = current?.rest else { return }
+        let target = rest.warned ? rest.deadline : rest.deadline.addingTimeInterval(-10)
+        let work = DispatchWorkItem { [weak self] in self?.deliverRestAlert(for: rest, at: Date()) }
+        restWakeup = work
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + max(minimumDelay, target.timeIntervalSinceNow), execute: work)
+    }
+
+    func deliverRestAlert(for rest: RestCountdown, at now: Date) {
+        guard storageReady, current?.rest == rest else { return }
+        let remaining = rest.remaining(at: now)
+        let saved: Bool
+        if remaining == 0 {
+            saved = updateCurrent { $0.rest = nil }
+        } else if remaining <= 10 && !rest.warned {
+            saved = updateCurrent { $0.rest?.warned = true }
+        } else {
+            scheduleRestAlert()
+            return
+        }
+        guard saved else {
+            scheduleRestAlert(minimumDelay: 1)
+            return
+        }
+        if remaining == 0 {
+            playRestAlert?(.notification)
+        } else if let playRestAlert {
+            secondRestTap?.cancel()
+            playRestAlert(.click)
+            // 加时仍是同一段休息，让已经开始的双击播完；跳过或归零则停止。
+            let tap = DispatchWorkItem { [weak self] in
+                guard let self, self.storageReady, let active = self.current?.rest,
+                    active.start == rest.start, active.deadline > Date()
+                else { return }
+                playRestAlert(.click)
+            }
+            secondRestTap = tap
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(800), execute: tap)
         }
     }
 
@@ -208,7 +275,9 @@ final class ManualTraining: ObservableObject {
         updateCurrent { $0.candidate = nil }
     }
 
-    func finishWorkout(discardCandidate: Bool = false, at date: Date = Date()) {
+    func finishWorkout(
+        discardCandidate: Bool = false, at date: Date = Date(), vitals: WorkoutVitals? = nil
+    ) {
         guard let current, current.endedAt == nil else { return }
         guard current.candidate == nil || discardCandidate else {
             errorMessage = "请先结束本组并核对，或确认放弃本组后再结束训练。"
@@ -224,7 +293,7 @@ final class ManualTraining: ObservableObject {
         do {
             endMessage =
                 current.sets.first?.message == nil
-                ? nil : try TrainingMessage.ended(current, at: date)
+                ? nil : try TrainingMessage.ended(current, at: date, vitals: vitals)
         } catch {
             errorMessage = error.localizedDescription
             return
@@ -234,6 +303,8 @@ final class ManualTraining: ObservableObject {
             $0.candidate = nil
             $0.endedAt = date
             $0.endMessage = endMessage
+            $0.vitals = vitals
+            $0.rest = nil
         }
     }
 
@@ -277,14 +348,15 @@ final class ManualTraining: ObservableObject {
 
     func reportInvalidMessage(_ error: Error) { errorMessage = error.localizedDescription }
 
-    private func updateCurrent(_ change: (inout ManualWorkout) -> Void) {
+    @discardableResult
+    private func updateCurrent(_ change: (inout ManualWorkout) -> Void) -> Bool {
         guard let index = snapshot.workouts.firstIndex(where: { $0.id == snapshot.currentID })
         else {
-            return
+            return false
         }
         var next = snapshot
         change(&next.workouts[index])
-        persist(next)
+        return persist(next)
     }
 
     @discardableResult
@@ -292,7 +364,9 @@ final class ManualTraining: ObservableObject {
         guard storageReady else { return false }
         do {
             try write(JSONEncoder().encode(next), fileURL)
+            let previousRest = current?.rest
             snapshot = next
+            if current?.rest != previousRest { scheduleRestAlert() }
             errorMessage = ""
             outboxChanged?()
             return true

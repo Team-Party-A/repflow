@@ -204,6 +204,8 @@ final class WatchInbox: ObservableObject {
         set.setEndedAt = message.setEndedAt
         set.watchSetIndex = message.setIndex
         set.repMetricsData = message.repMetricsData
+        set.averageHeartRate = message.vitals.average
+        set.maximumHeartRate = message.vitals.maximum
         try WorkoutStore(context: context, userID: existing?.userID ?? userID).receiveWatchSet(
             set, workoutID: workoutID, startedAt: message.startedAt,
             timeZone: message.timeZone, into: existing)
@@ -233,7 +235,7 @@ final class WatchInbox: ObservableObject {
             try WorkoutStore(context: context, userID: marker.userID).recordDeletedWatchEnd(marker)
         } else if let workout {
             try WorkoutStore(context: context, userID: workout.userID)
-                .receiveWatchEnd(workout, endedAt: message.endedAt)
+                .receiveWatchEnd(workout, endedAt: message.endedAt, vitals: message.vitals)
         }
     }
 
@@ -325,6 +327,7 @@ enum WatchMessage {
 }
 
 struct SetSaved {
+    let vitals: WorkoutVitals
     let workoutID: UUID
     let setID: UUID
     let startedAt: Date
@@ -339,6 +342,7 @@ struct SetSaved {
 
     fileprivate init(_ fields: PayloadFields) throws {
         workoutID = try fields.uuid("workout_id")
+        vitals = try fields.heartSummary()
         setID = try fields.uuid("set_id")
         startedAt = try fields.date("started_at")
         timeZone = try fields.timeZone("time_zone")
@@ -369,6 +373,7 @@ struct SetSaved {
 }
 
 struct WorkoutEnded {
+    let vitals: WorkoutVitals
     let workoutID: UUID
     let startedAt: Date
     let timeZone: String
@@ -380,6 +385,7 @@ struct WorkoutEnded {
         startedAt = try fields.date("started_at")
         timeZone = try fields.timeZone("time_zone")
         endedAt = try fields.date("ended_at")
+        vitals = try fields.workoutVitals(duration: endedAt.timeIntervalSince(startedAt))
         guard let raw = fields.raw["saved_set_ids"] as? [Any], (1...1000).contains(raw.count)
         else { throw WatchMessageError.invalid("saved_set_ids 不是 1–1000 个元素的数组") }
         savedSetIDs = try raw.map { item in
@@ -400,6 +406,38 @@ struct WorkoutEnded {
 /// payload 的类型化读取。用 JSONSerialization 而不是 Codable：要区分 1 与 true、10 与 10.0
 private struct PayloadFields {
     let raw: [String: Any]
+
+    func heartSummary() throws -> WorkoutVitals {
+        func bpm(_ key: String) throws -> Int? {
+            raw[key] == nil ? nil : try int(key, in: 1...1000)
+        }
+        let average = try bpm("avg_heart_rate_bpm")
+        let maximum = try bpm("max_heart_rate_bpm")
+        if let average, let maximum, average > maximum {
+            throw WatchMessageError.invalid("平均心率超过最高心率")
+        }
+        return WorkoutVitals(average: average, maximum: maximum)
+    }
+
+    func workoutVitals(duration: TimeInterval) throws -> WorkoutVitals {
+        var vitals = try heartSummary()
+        if raw["active_energy_kcal"] != nil {
+            vitals.kcal = try int("active_energy_kcal", in: 0...Int.max)
+        }
+        if let series = raw["heart_rate_series"] {
+            guard let pairs = series as? [[NSNumber]], pairs.count <= 1001 else {
+                throw WatchMessageError.invalid("心率序列格式无效")
+            }
+            for pair in pairs {
+                guard pair.count == 2, pair.allSatisfy({ $0.isInteger }),
+                    pair[0].intValue > (vitals.points.last?.second ?? -1),
+                    pair[0].doubleValue <= ceil(duration), (1...1000).contains(pair[1].intValue)
+                else { throw WatchMessageError.invalid("心率序列的时间或 bpm 无效") }
+                vitals.points.append(.init(second: pair[0].intValue, bpm: pair[1].intValue))
+            }
+        }
+        return vitals
+    }
 
     func string(_ key: String) throws -> String {
         guard let text = raw[key] as? String else {

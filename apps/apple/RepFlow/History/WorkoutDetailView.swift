@@ -81,6 +81,7 @@ struct WorkoutDetailView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Palette.text)
                 }
+                WorkoutHeartSection(workout: workout)
                 Button("另存为模板") { savingTemplate = true }
                     .disabled(workout.sets.isEmpty)
                     .sheet(isPresented: $savingTemplate) {
@@ -277,6 +278,7 @@ private struct SetRecordRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(set.weightGrams.map { "\(SetInput.weightText(grams: $0)) kg" } ?? "重量未填写")
                     .foregroundStyle(set.weightGrams == nil ? Palette.text2 : Palette.text)
+                if let bpm = set.averageHeartRate { Text("本组平均心率 \(bpm) bpm").font(.footnote) }
                 Text(source).font(.footnote).foregroundStyle(Palette.text2)
                 if let span = timeSpan {
                     Text(span).font(.footnote).foregroundStyle(Palette.text2)

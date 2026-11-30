@@ -70,8 +70,10 @@ final class TrainingOutboxTests: XCTestCase {
         let model = try prepare()
         let id = try XCTUnwrap(model.current?.id)
         let deletion = WorkoutDeletionMessage.notification.envelope(for: id)
-        let failing = ManualTraining(fileURL: file) { _, _ in throw CocoaError(.fileWriteOutOfSpace)
-        }
+        let failing = ManualTraining(
+            fileURL: file,
+            write: { _, _ in throw CocoaError(.fileWriteOutOfSpace)
+            })
         let queue = TrainingOutbox(
             training: failing, transport: .init(inFlight: { [] }, send: { _ in XCTFail() }))
         queue.receive(deletion)
@@ -190,7 +192,8 @@ final class TrainingOutboxTests: XCTestCase {
 
     func testWriteFailureKeepsCandidateAndNeverQueues() throws {
         _ = try prepare()
-        let model = ManualTraining(fileURL: file) { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        let model = ManualTraining(
+            fileURL: file, write: { _, _ in throw CocoaError(.fileWriteOutOfSpace) })
         let queue = TrainingOutbox(
             training: model, transport: .init(inFlight: { [] }, send: { _ in XCTFail("未落盘不得发送") }))
         model.saveSet(estimatedRepCount: 9)

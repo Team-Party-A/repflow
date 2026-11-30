@@ -163,6 +163,50 @@ final class WatchInboxTests: XCTestCase {
         XCTAssertTrue(try store.workouts().isEmpty)
     }
 
+    func testHeartDataStaysLocalAndOldMessagesRemainReadable() throws {
+        inbox.receive(
+            setSaved { fields in
+                fields["estimated_rep_count"] = 1
+                fields["rep_metrics"] = [
+                    [
+                        "index": 1, "lift_seconds": 0.5, "lower_seconds": 0.6,
+                        "amplitude_degrees": 76,
+                    ]
+                ]
+                fields["avg_heart_rate_bpm"] = 103
+                fields["max_heart_rate_bpm"] = 116
+            })
+        let old = workoutEnded()
+        var end = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: XCTUnwrap(old["payload"] as? Data)) as? [String: Any]
+        )
+        end["avg_heart_rate_bpm"] = 105
+        end["max_heart_rate_bpm"] = 134
+        end["active_energy_kcal"] = 12
+        end["heart_rate_series"] = [[1, 97], [6, 112]]
+        inbox.receive(envelope("workout_ended", end))
+        let workout = try XCTUnwrap(try workouts(of: userA).first)
+        XCTAssertEqual(workout.sets.first?.repMetrics?.first?.amplitudeDegrees, 76)
+        XCTAssertEqual(workout.sets.first?.averageHeartRate, 103)
+        XCTAssertEqual(workout.sets.first?.maximumHeartRate, 116)
+        XCTAssertEqual(workout.averageHeartRate, 105)
+        XCTAssertEqual(workout.maximumHeartRate, 134)
+        XCTAssertEqual(workout.activeEnergyKcal, 12)
+        let data = try XCTUnwrap(workout.heartRateSeries)
+        XCTAssertEqual(
+            try JSONDecoder().decode([HeartPoint].self, from: data).map(\.bpm), [97, 112])
+        let upload = try XCTUnwrap(try tasks().first?.requestSnapshot)
+        let json = String(decoding: upload, as: UTF8.self)
+        XCTAssertFalse(json.contains("heart"))
+        XCTAssertFalse(json.contains("kcal"))
+        if case .workoutEnded(let legacy) = try WatchMessage(old) {
+            XCTAssertTrue(legacy.vitals.fields.isEmpty)
+        }
+        end["heart_rate_series"] = [[6, 112], [1, 97]]
+        XCTAssertThrowsError(try WatchMessage(envelope("workout_ended", end)))
+        XCTAssertThrowsError(try WatchMessage(setSaved { $0["avg_heart_rate_bpm"] = true }))
+    }
+
     func testFirstSetCreatesWatchWorkoutAndAcksAfterSave() throws {
         inbox.receive(setSaved())
 

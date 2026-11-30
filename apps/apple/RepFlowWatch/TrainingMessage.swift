@@ -62,10 +62,13 @@ struct TrainingMessage: Codable {
                 ]
             }
         }
-        return try Self(.setSaved, set.id, fields)
+        return try Self(
+            .setSaved, set.id, fields.merging(set.vitals?.fields ?? [:]) { value, _ in value })
     }
 
-    static func ended(_ workout: ManualWorkout, at end: Date) throws -> Self {
+    static func ended(_ workout: ManualWorkout, at end: Date, vitals: WorkoutVitals? = nil) throws
+        -> Self
+    {
         guard workout.sets.count <= 1000 else { throw MessageError.limit }
         return try Self(
             .workoutEnded, workout.id,
@@ -74,7 +77,7 @@ struct TrainingMessage: Codable {
                 "started_at": timestamp(workout.startedAt),
                 "time_zone": workout.timeZone, "ended_at": timestamp(end),
                 "saved_set_ids": workout.sets.map { $0.id.uuidString.lowercased() },
-            ])
+            ].merging(vitals?.fields ?? [:]) { value, _ in value })
     }
 }
 

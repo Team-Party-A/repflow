@@ -1,9 +1,8 @@
 import Combine
 import CoreMotion
-import HealthKit
 
-/// 每组独占一个运动会话。主队列串行处理样本、结束和权限回调。
-final class CurlSampling: NSObject, ObservableObject, HKWorkoutSessionDelegate {
+/// 计次只依赖运动样本；训练级健康授权独立处理。
+final class CurlSampling: NSObject, ObservableObject {
     enum Phase: Equatable {
         case idle, preparing, counting
         case stopped(Date)
@@ -17,44 +16,17 @@ final class CurlSampling: NSObject, ObservableObject, HKWorkoutSessionDelegate {
     private var counter = CurlRepCounter()
     var metrics: [RepMetric] { counter.metrics }
     private let motion = CMMotionManager()
-    private let health = HKHealthStore()
-    private var session: HKWorkoutSession?
     private var watchdog: Timer?
     private var lastSampleAt: TimeInterval = 0
 
     func start(_ id: UUID) {
         reset(for: id)
-        guard motion.isDeviceMotionAvailable, HKHealthStore.isHealthDataAvailable() else {
+        guard motion.isDeviceMotionAvailable else {
             interrupt("当前设备无法读取运动样本，请在 Apple Watch 上重新开组。")
             return
         }
-        health.requestAuthorization(toShare: [HKObjectType.workoutType()], read: []) { _, error in
-            DispatchQueue.main.async {
-                guard self.setID == id, self.phase == .preparing else { return }
-                if let error {
-                    self.interrupt(error.localizedDescription)
-                    return
-                }
-                guard
-                    self.health.authorizationStatus(for: HKObjectType.workoutType())
-                        == .sharingAuthorized
-                else {
-                    self.interrupt("需要运动权限，请在健康权限中允许 RepFlow 写入体能训练后重新开组。")
-                    return
-                }
-                do {
-                    let config = HKWorkoutConfiguration()
-                    config.activityType = .traditionalStrengthTraining
-                    config.locationType = .indoor
-                    let session = try HKWorkoutSession(
-                        healthStore: self.health, configuration: config)
-                    self.session = session
-                    session.delegate = self
-                    session.startActivity(with: Date())
-                    self.monitorSamples()
-                } catch { self.interrupt(error.localizedDescription) }
-            }
-        }
+        beginMotion(id)
+        monitorSamples()
     }
 
     func reset(for id: UUID) {
@@ -136,28 +108,5 @@ final class CurlSampling: NSObject, ObservableObject, HKWorkoutSessionDelegate {
         watchdog?.invalidate()
         watchdog = nil
         motion.stopDeviceMotionUpdates()
-        let previous = session
-        session = nil
-        previous?.end()
-    }
-
-    func workoutSession(
-        _ workoutSession: HKWorkoutSession, didChangeTo state: HKWorkoutSessionState,
-        from oldState: HKWorkoutSessionState, date: Date
-    ) {
-        DispatchQueue.main.async {
-            guard self.session === workoutSession, let id = self.setID else { return }
-            if state == .running && self.phase == .preparing {
-                self.beginMotion(id)
-            } else if [.paused, .ended, .stopped].contains(state) {
-                self.interrupt("运动会话已暂停或结束。")
-            }
-        }
-    }
-
-    func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
-        DispatchQueue.main.async {
-            if self.session === workoutSession { self.interrupt(error.localizedDescription) }
-        }
     }
 }

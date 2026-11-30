@@ -1,9 +1,12 @@
 import Foundation
 import WatchConnectivity
+import WatchKit
 
 /// UI 操作、后台回执和定时补发都在主队列访问同一份训练状态。
 final class TrainingOutbox {
-    static let shared = TrainingOutbox(training: ManualTraining())
+    static let shared = TrainingOutbox(
+        training: ManualTraining(playRestAlert: { WKInterfaceDevice.current().play($0) })
+    )
     let training: ManualTraining
     private var attempts: [UUID: (next: Date, delay: TimeInterval)] = [:]
     private var wakeup: DispatchWorkItem?
