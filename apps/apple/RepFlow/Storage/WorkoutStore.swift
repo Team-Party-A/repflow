@@ -157,10 +157,17 @@ struct WorkoutStore {
     }
 
     /// 首次结束交接：写结束时间和交接标记，推进 revision 并排 PUT
-    func receiveWatchEnd(_ workout: Workout, endedAt: Date) throws {
+    func receiveWatchEnd(_ workout: Workout, endedAt: Date, vitals: WorkoutVitals = WorkoutVitals())
+        throws
+    {
+        let series = vitals.points.isEmpty ? nil : try JSONEncoder().encode(vitals.points)
         try update(workout) { edited in
             edited.endedAt = endedAt
             edited.endHandoffReceived = true
+            edited.averageHeartRate = vitals.average
+            edited.maximumHeartRate = vitals.maximum
+            edited.activeEnergyKcal = vitals.kcal
+            edited.heartRateSeries = series
         }
     }
 

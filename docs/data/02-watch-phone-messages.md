@@ -67,6 +67,7 @@
 | estimated_rep_count | 原自动估计的整数，0–2147483647；不能用修正后的最终次数回填；仅作诊断，不影响该组交接 |
 | record_source | 固定 `automatic`；自动计次后人工修正仍是 automatic |
 | weight_grams | v1 手表固定 null，表示未填写；重量录入不是 Watch Must，手机补填后旧补发不得覆盖 |
+| avg_heart_rate_bpm、max_heart_rate_bpm | 可选，组起止区间内的平均、最高心率，整数 bpm（1–1000）；平均不能超过最高 |
 | rep_metrics | 可选。按自动计次顺序排列的非空数组，长度等于 estimated_rep_count。每项含从 1 连续递增的整数 index，以及有限正数 lift_seconds（上举秒数）、lower_seconds（下放至计次确认的秒数）、amplitude_degrees（上举角度，度） |
 
 没有逐次数据时省略 `rep_metrics`。修正最终次数后，逐次数组仍对应原自动估计。
@@ -80,6 +81,11 @@
 | workout_id、started_at、time_zone | 与组消息一致 |
 | ended_at | 结束训练操作时刻，≥ started_at 且 ≥ 所有已确认组的 set_ended_at |
 | saved_set_ids | 非空 UUIDv4 数组，无重复，按 set_index 顺序列出本次**手表曾确认保存**的所有组（含已获 ack 的组） |
+| avg_heart_rate_bpm、max_heart_rate_bpm | 可选，整次训练平均、最高心率，同组心率的格式与单位 |
+| active_energy_kcal | 可选，整次训练累计活动能量，整数 kcal，≥ 0 |
+| heart_rate_series | 可选，按时间递增的整数对数组，每点为［训练开始后的秒数，bpm］。采样时间在训练区间内，通常至少间隔 5 秒；长训练增大间隔并保留完整时间跨度，最多 1001 点 |
+
+以上指标沿用 v1，缺测时省略相应字段，无心率时整套指标省略。接收方兼容缺少这些字段的旧消息，仅在手机本地持久化；后端上传请求不携带这些字段。
 
 结束前必须处理计次中／待核对组：返回核对，或明确确认放弃后结束，不能自动保存候选。
 结束快照一经写入即不可变；下一次训练用新 workout_id。
@@ -183,6 +189,8 @@ ack 仅表示手机已持久化处理，包括已接收的重复消息或已删�
   "estimated_rep_count": 2,
   "record_source": "automatic",
   "weight_grams": null,
+  "avg_heart_rate_bpm": 106,
+  "max_heart_rate_bpm": 123,
   "rep_metrics": [
     {"index": 1, "lift_seconds": 0.52, "lower_seconds": 0.38, "amplitude_degrees": 81.5},
     {"index": 2, "lift_seconds": 0.54, "lower_seconds": 0.41, "amplitude_degrees": 76.2}
@@ -198,6 +206,10 @@ ack 仅表示手机已持久化处理，包括已接收的重复消息或已删�
   "started_at": "2026-10-24T10:00:00.000Z",
   "time_zone": "Asia/Shanghai",
   "ended_at": "2026-10-24T10:02:00.000Z",
+  "avg_heart_rate_bpm": 109,
+  "max_heart_rate_bpm": 134,
+  "active_energy_kcal": 9,
+  "heart_rate_series": [[4, 96], [9, 104], [15, 116]],
   "saved_set_ids": ["22222222-2222-4222-8222-222222222222"]
 }
 ```

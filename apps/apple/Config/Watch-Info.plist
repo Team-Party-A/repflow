@@ -4,11 +4,13 @@
 <dict>
     <key>WKBackgroundModes</key>
     <array><string>workout-processing</string></array>
+    <key>UIBackgroundModes</key>
+    <array><string>audio</string></array>
     <key>NSMotionUsageDescription</key>
     <string>使用本组的运动数据为哑铃弯举计次，或在录制模式中采集动作样本。</string>
     <key>NSHealthShareUsageDescription</key>
-    <string>使用运动会话支持落腕后的传感器采样，不读取已有健康记录。</string>
+    <string>训练时读取心率和活动能量，在手表和配对手机上展示本次训练的数据。</string>
     <key>NSHealthUpdateUsageDescription</key>
-    <string>请求运动会话权限支持落腕采样；本录制模式不向健康 App 保存训练。</string>
+    <string>将已完成的力量训练保存到健康 App；传感器录制和演示回放单独处理。</string>
 </dict>
 </plist>

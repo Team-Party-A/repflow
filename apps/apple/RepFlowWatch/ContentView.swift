@@ -4,6 +4,7 @@ struct ContentView: View {
     @ObservedObject private var training = TrainingOutbox.shared.training
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var transfer: RecordingTransfer
+    @StateObject private var health = WorkoutHealth()
     @StateObject private var sampling = CurlSampling()
     @State private var exerciseID = ""
     @State private var confirmDiscard = false
@@ -22,7 +23,15 @@ struct ContentView: View {
                     if !training.storageReady {
                         action("重试读取", icon: "arrow.clockwise", primary: true) { training.reload() }
                     } else {
-                        phaseContent
+                        if let notice = health.notice { Text(notice).font(.footnote) }
+                        if let rest = training.current?.rest {
+                            RestView(
+                                rest: rest, bpm: health.bpm, adjust: training.adjustRest,
+                                skip: training.clearRest)
+                            endWorkoutButton
+                        } else {
+                            phaseContent
+                        }
                         if training.snapshot.workouts.contains(where: { !$0.readyMessages.isEmpty })
                         {
                             Button("重试传到手机") { TrainingOutbox.shared.check(force: true) }
@@ -34,6 +43,12 @@ struct ContentView: View {
             .background(Color("ground"))
             .foregroundStyle(Color("text"))
             .navigationTitle("RepFlow")
+            .onAppear {
+                if exerciseID.isEmpty { exerciseID = training.current?.sets.last?.exerciseID ?? "" }
+            }
+            .onChange(of: training.current?.id) { _, id in
+                if id == nil { health.discard() }
+            }
             .onChange(of: training.current?.candidate?.id) { _, id in
                 if sampling.setID != nil && id != sampling.setID { sampling.cancel() }
             }
@@ -50,11 +65,11 @@ struct ContentView: View {
             ) {
                 if training.current?.candidate != nil {
                     Button("放弃本组并结束训练", role: .destructive) {
-                        training.finishWorkout(discardCandidate: true)
+                        finishWorkout(discardCandidate: true)
                     }
                     Button(training.phase == .active ? "继续本组" : "返回核对", role: .cancel) {}
                 } else {
-                    Button("结束训练") { training.finishWorkout() }
+                    Button("结束训练") { finishWorkout(discardCandidate: false) }
                     Button("继续训练", role: .cancel) {}
                 }
             } message: {
@@ -88,6 +103,9 @@ struct ContentView: View {
                 guard training.current?.candidate == nil else { return }
                 let automatic = exerciseID == "dumbbell_curl"
                 training.startSet(exerciseID: exerciseID, automaticCurl: automatic)
+                if let workout = training.current, workout.candidate != nil {
+                    health.start(workout)
+                }
                 if automatic, let candidate = training.current?.candidate,
                     candidate.automaticCurl == true
                 {
@@ -102,6 +120,9 @@ struct ContentView: View {
             }
             if training.phase == .rest { endWorkoutButton }
             if training.phase == .choose {
+                NavigationLink("设置") {
+                    List { NavigationLink("演示回放") { ReplayView() } }.navigationTitle("设置")
+                }
                 NavigationLink("已保存训练（\(training.snapshot.workouts.count)）") {
                     List(training.snapshot.workouts.reversed()) { workout in
                         NavigationLink {
@@ -119,6 +140,12 @@ struct ContentView: View {
         case .active:
             if let candidate = training.current?.candidate {
                 Text(exerciseName(candidate.exerciseID)).font(.headline)
+                if let bpm = health.bpm {
+                    HStack {
+                        Label("\(bpm) bpm", systemImage: "heart.fill").foregroundStyle(.pink)
+                        if let kcal = health.kcal { Text("\(kcal) kcal") }
+                    }.font(.footnote).monospacedDigit()
+                }
                 if candidate.automaticCurl == true {
                     curlControls(candidate)
                 } else {
@@ -169,7 +196,11 @@ struct ContentView: View {
                         .font(.footnote).foregroundStyle(Color("text2"))
                 }
                 action("确认并保存", icon: "checkmark", primary: true, enabled: candidate.reps > 0) {
-                    training.saveSet()
+                    let vitals = candidate.endedAt.map {
+                        health.readings.summary(from: candidate.startedAt, through: $0)
+                    }
+                    training.saveSet(vitals: vitals)
+
                 }
                 Button("放弃本组", role: .destructive) { confirmDiscard = true }
                     .foregroundStyle(Color("red")).buttonStyle(.plain).frame(minHeight: 44)
@@ -224,6 +255,17 @@ struct ContentView: View {
                 }
                 Button("放弃本组", role: .destructive) { confirmDiscard = true }
             }
+        }
+    }
+
+    private func finishWorkout(discardCandidate: Bool) {
+        guard let workout = training.current else { return }
+        let end = Date()
+        training.finishWorkout(
+            discardCandidate: discardCandidate, at: end,
+            vitals: health.summary(from: workout.startedAt, through: end))
+        if training.current?.endedAt == end {
+            if workout.sets.isEmpty { health.discard() } else { health.finish(at: end) }
         }
     }
 
