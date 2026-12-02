@@ -1,0 +1,26 @@
+"""训练上传接受的稳定动作键，与 Apple 端 ExerciseCatalog.all 一致。"""
+
+EXERCISE_IDS = {
+    "dumbbell_curl",
+    "dumbbell_shoulder_press",
+    "dumbbell_squat",
+    "bench_press",
+    "deadlift",
+    "pull_up",
+    "push_up",
+    "dumbbell_bench_press",
+    "dumbbell_fly",
+    "barbell_row",
+    "dumbbell_row",
+    "barbell_overhead_press",
+    "dumbbell_lateral_raise",
+    "barbell_curl",
+    "dumbbell_hammer_curl",
+    "dumbbell_overhead_triceps_extension",
+    "dips",
+    "barbell_squat",
+    "romanian_deadlift",
+    "dumbbell_lunge",
+    "hanging_leg_raise",
+    "ab_rollout",
+}

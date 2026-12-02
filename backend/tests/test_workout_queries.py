@@ -9,9 +9,44 @@ from sqlalchemy import insert
 from test_accounts import PASSWORD, bearer, register
 from test_workout_writes import snapshot, workout_input
 
+from app.exercise_catalog import EXERCISE_IDS
 from app.models import Workout, WorkoutSet
 
 URL = "/api/v1/workouts"
+
+
+@pytest.mark.asyncio
+async def test_catalog_workout_can_retry_and_round_trip_every_exercise(account_client):
+    _, client = account_client
+    account = (await register(client)).json()
+    headers = bearer(account["access_token"])
+    workout_id = str(uuid4())
+    payload = workout_input()
+    manual = payload["sets"][0] | {
+        "record_source": "manual",
+        "estimated_rep_count": None,
+    }
+    payload["sets"] = [
+        manual | {"set_id": str(uuid4()), "exercise_id": exercise_id}
+        for exercise_id in sorted(EXERCISE_IDS)
+    ]
+    url = f"{URL}/{workout_id}"
+    # 原手机任务保留 ID、revision 和内容，部署修复后直接重试。
+    for _ in range(2):
+        response = await client.put(url, json=payload, headers=headers)
+        assert response.status_code == 200, response.text
+        assert response.json()["accepted_revision"] == 1
+    page = await client.get(URL, headers=headers)
+    assert page.status_code == 200
+    (stored,) = page.json()["items"]
+    assert stored["workout_id"] == workout_id
+    assert stored["sets"] == payload["sets"]
+
+    bad = deepcopy(payload)
+    bad["sets"][-1]["exercise_id"] = "unknown_exercise"
+    rejected = await client.put(f"{URL}/{uuid4()}", json=bad, headers=headers)
+    assert rejected.status_code == 422
+    assert rejected.json()["error"]["code"] == "VALIDATION_ERROR"
 
 
 async def seed_workouts(application, user_id, count, day=1):
