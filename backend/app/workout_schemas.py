@@ -15,15 +15,8 @@ from pydantic import (
     model_validator,
 )
 
-EXERCISE_IDS = {
-    "dumbbell_curl",
-    "dumbbell_shoulder_press",
-    "dumbbell_squat",
-    "bench_press",
-    "deadlift",
-    "pull_up",
-    "push_up",
-}
+from app.exercise_catalog import EXERCISE_IDS
+
 CLIENT_ID = re.compile(
     r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-"
     r"[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}"

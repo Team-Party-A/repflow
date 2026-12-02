@@ -30,6 +30,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: python3 -m unittest discover -s scripts -p test_ci_scope.py
+      - name: Check Apple and backend exercise IDs
+        run: python3 -m unittest discover -s scripts -p test_exercise_catalog.py
       - id: scope
         run: python3 scripts/ci_scope.py backend
 
