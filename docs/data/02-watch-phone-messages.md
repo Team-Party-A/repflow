@@ -1,4 +1,4 @@
-# 手表 ↔ 手机消息格式 v1
+# 手表 ↔ 手机消息格式（训练交接 v1、删除同步 v2）
 
 负责人：@whj-thu；接收方：@wenshare71；关联 #34。
 依据 [watchOS 需求](../requirements/02-watch.md) REQ-WATCH-003–006、REQ-NFR-201，
@@ -12,7 +12,7 @@
 - 系统会排队且后台交付，但其回调成功不代表对方业务写库成功；不承诺实时或固定时延。
 - 不用 `updateApplicationContext` 覆盖未交接记录，不用 `sendMessage` 兜底可靠交接。
   如以后用 `sendMessage` 做训练中的实时展示，不属于本契约，也不能产生保存确认。
-- `userInfo` 为属性列表字典：`type: String`、`version: Int`（固定 `1`，非 Bool）、
+- `userInfo` 为属性列表字典：`type: String`、`version: Int`（整数，非 Bool；训练交接为 `1`，删除通知和回执为 `2`）、
   `payload: Data`（UTF-8 JSON 对象）。JSON 可表达 null，**不能直接把 NSNull 放进 userInfo**。
   下文 JSON 示例仅展示解码后的 payload；不是可直接传给 transferUserInfo 的整个字典。
 - JSON 不接受 NaN、Infinity，数值字段不能用字符串或布尔值代替。
@@ -30,6 +30,8 @@
 | `workout_ended` | 手表 → 手机 | 训练已结束，携带已保存组清单 | 是 |
 | `ack` | 手机 → 手表 | 对应记录已持久化处理 | 否，禁止 ack 循环 |
 | `retry_pending` | 手机 → 手表 | 登录／接收条件恢复，请检查待传队列 | 否，幂等提示，不含账号 |
+| `workout_deleted` | 手机 → 手表 | 删除指定训练及其待传组和结束消息 | 是，等待 `workout_deletion_ack` |
+| `workout_deletion_ack` | 手表 → 手机 | 对应删除已在手表落盘 | 否 |
 
 ## 2. 身份、时间和字段
 
@@ -65,6 +67,11 @@
 | estimated_rep_count | 原自动估计的整数，0–2147483647；不能用修正后的最终次数回填；仅作诊断，不影响该组交接 |
 | record_source | 固定 `automatic`；自动计次后人工修正仍是 automatic |
 | weight_grams | v1 手表固定 null，表示未填写；重量录入不是 Watch Must，手机补填后旧补发不得覆盖 |
+| avg_heart_rate_bpm、max_heart_rate_bpm | 可选，组起止区间内的平均、最高心率，整数 bpm（1–1000）；平均不能超过最高 |
+| rep_metrics | 可选。按自动计次顺序排列的非空数组，长度等于 estimated_rep_count。每项含从 1 连续递增的整数 index，以及有限正数 lift_seconds（上举秒数）、lower_seconds（下放至计次确认的秒数）、amplitude_degrees（上举角度，度） |
+
+没有逐次数据时省略 `rep_metrics`。修正最终次数后，逐次数组仍对应原自动估计。
+旧版接收方忽略这个新增字段，消息版本仍为 1。手机单独保存这些派生数据，不随训练上传后端。
 
 `set_saved` 只含真实已确认组，不传候选、回放、模板、传感器原始样本或人工标注文件。
 无手表手动录组消息；不支持自动计次时引导手机手动记录。
@@ -74,6 +81,11 @@
 | workout_id、started_at、time_zone | 与组消息一致 |
 | ended_at | 结束训练操作时刻，≥ started_at 且 ≥ 所有已确认组的 set_ended_at |
 | saved_set_ids | 非空 UUIDv4 数组，无重复，按 set_index 顺序列出本次**手表曾确认保存**的所有组（含已获 ack 的组） |
+| avg_heart_rate_bpm、max_heart_rate_bpm | 可选，整次训练平均、最高心率，同组心率的格式与单位 |
+| active_energy_kcal | 可选，整次训练累计活动能量，整数 kcal，≥ 0 |
+| heart_rate_series | 可选，按时间递增的整数对数组，每点为［训练开始后的秒数，bpm］。采样时间在训练区间内，通常至少间隔 5 秒；长训练增大间隔并保留完整时间跨度，最多 1001 点 |
+
+以上指标沿用 v1，缺测时省略相应字段，无心率时整套指标省略。接收方兼容缺少这些字段的旧消息，仅在手机本地持久化；后端上传请求不携带这些字段。
 
 结束前必须处理计次中／待核对组：返回核对，或明确确认放弃后结束，不能自动保存候选。
 结束快照一经写入即不可变；下一次训练用新 workout_id。
@@ -151,6 +163,14 @@ ack 仅表示手机已持久化处理，包括已接收的重复消息或已删�
 | 已传到手机 | 对应记录收到手机持久化 ack，手机承担后续保留／上传责任 |
 | 手机「待同步／同步失败／已同步」 | 由手机与后端协议决定；手表不显示后端已同步，不直连后端 |
 
+### 3.5 手机删除整次手表训练
+
+- 两种 v2 消息都只携带 `workout_id`，例如 `{"workout_id":"11111111-1111-4111-8111-111111111111"}`。沿用第 1、2 节的通道、大小和 UUIDv4 要求。旧版对端升级后可处理积压通知。
+- 手机删除手表来源的整次训练（含删最后一组）时，在同一事务内保存待发标记。手机手动训练、删非最后一组不触发通知。升级时可根据已有的手表组去重标记识别旧删除。
+- 手机在删除成功、激活、前台及可运行期间检查待发标记，同一 ID 已在系统队列中时不重复入队。已受理删除的补发和回执不依赖登录账号或后端确认。
+- 手表按 ID 将训练、候选组及其待传消息与历史一起原子移除，同时持久化已删除 ID。重复通知命中已删除 ID 时重发回执。写入失败、存储不可读或 ID 从未属于本表时不确认，避免其他配对手表代为回执。
+- 手机收到有效且匹配的回执后清除该 ID 的待发状态，继续保留防止旧组或结束消息恢复训练的删除标记。真机验收应在同时存在训练 A、B 时断开手表，在手机删除 A，重连后检查两端仅保留 B。
+
 ## 4. 完整消息示例（全部为合成值）
 
 ### 一组已保存：type=set_saved，version=1
@@ -165,10 +185,16 @@ ack 仅表示手机已持久化处理，包括已接收的重复消息或已删�
   "set_ended_at": "2026-10-24T10:00:42.000Z",
   "set_index": 1,
   "exercise_id": "dumbbell_curl",
-  "final_rep_count": 10,
-  "estimated_rep_count": 9,
+  "final_rep_count": 3,
+  "estimated_rep_count": 2,
   "record_source": "automatic",
-  "weight_grams": null
+  "weight_grams": null,
+  "avg_heart_rate_bpm": 106,
+  "max_heart_rate_bpm": 123,
+  "rep_metrics": [
+    {"index": 1, "lift_seconds": 0.52, "lower_seconds": 0.38, "amplitude_degrees": 81.5},
+    {"index": 2, "lift_seconds": 0.54, "lower_seconds": 0.41, "amplitude_degrees": 76.2}
+  ]
 }
 ```
 
@@ -180,6 +206,10 @@ ack 仅表示手机已持久化处理，包括已接收的重复消息或已删�
   "started_at": "2026-10-24T10:00:00.000Z",
   "time_zone": "Asia/Shanghai",
   "ended_at": "2026-10-24T10:02:00.000Z",
+  "avg_heart_rate_bpm": 109,
+  "max_heart_rate_bpm": 134,
+  "active_energy_kcal": 9,
+  "heart_rate_series": [[4, 96], [9, 104], [15, 116]],
   "saved_set_ids": ["22222222-2222-4222-8222-222222222222"]
 }
 ```

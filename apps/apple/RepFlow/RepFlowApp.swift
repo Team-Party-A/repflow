@@ -6,8 +6,10 @@ struct RepFlowApp: App {
     // 后台文件投递可能不创建窗口，连接随 App 初始化，不能等视图出现。
     private let transfer = RecordingTransfer.shared
     private let container: ModelContainer
+    @State private var selectedTab = 0
     @StateObject private var accounts: AccountStore
     @StateObject private var uploads: UploadQueue
+    @StateObject private var inbox: WatchInbox
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -23,23 +25,38 @@ struct RepFlowApp: App {
         self.container = container
         _accounts = StateObject(wrappedValue: accounts)
         // 和页面共用 mainContext：训练和任务的改动彼此立即可见，不会读到另一个上下文的旧缓存
-        _uploads = StateObject(
-            wrappedValue: UploadQueue(context: container.mainContext, api: api, accounts: accounts))
+        let uploads = UploadQueue(context: container.mainContext, api: api, accounts: accounts)
+        let inbox = WatchInbox(
+            context: container.mainContext, sender: RecordingTransfer.shared,
+            currentUserID: { accounts.current?.userID },
+            onStored: { userID in uploads.sync(userID: userID) })
+        // 回调都在主队列，App 初始化完成前不会进来
+        RecordingTransfer.shared.onUserInfo = { userInfo in
+            MainActor.assumeIsolated { inbox.receive(userInfo) }
+        }
+        RecordingTransfer.shared.onActivated = { MainActor.assumeIsolated { inbox.requestRetry() } }
+        _uploads = StateObject(wrappedValue: uploads)
+        _inbox = StateObject(wrappedValue: inbox)
     }
 
     var body: some Scene {
         WindowGroup {
             Group {
                 if let account = accounts.current {
-                    TabView {
-                        TodayView(userID: account.userID)
-                            .tabItem { Label("今天", systemImage: "chart.bar") }
+                    TabView(selection: $selectedTab) {
+                        TodayView(userID: account.userID) { selectedTab = 1 }
+                            .tabItem { Label("今天", systemImage: "sun.max") }
+                            .tag(0)
                         HistoryView(userID: account.userID)
-                            .tabItem { Label("历史", systemImage: "list.bullet") }
-                        ContentView(transfer: transfer)
-                            .tabItem { Label("录制文件", systemImage: "waveform") }
-                        SettingsView(account: account)
-                            .tabItem { Label("设置", systemImage: "gearshape") }
+                            .tabItem { Label("训练", systemImage: "dumbbell") }
+                            .tag(1)
+                        TrendsView(userID: account.userID)
+                            .tabItem { Label("趋势", systemImage: "chart.line.uptrend.xyaxis") }
+                            .tag(2)
+                        // 录制文件页是开发采集用的，收在「我的 → 开发者选项」里
+                        SettingsView(account: account, transfer: transfer)
+                            .tabItem { Label("我的", systemImage: "person.crop.circle") }
+                            .tag(3)
                     }
                     // 各页的 @Query 在 init 里按 userID 建，换账号时整棵重建，避免残留上个账号的查询
                     .id(account.userID)
@@ -51,14 +68,19 @@ struct RepFlowApp: App {
             .tint(Palette.text)
             .environmentObject(accounts)
             .environmentObject(uploads)
-            // 登录和注册成功都会走到这里；同账号重新登录后接着发之前没传完的任务
+            .environmentObject(inbox)
+            // 登录和注册成功都会走到这里；同账号重新登录后接着发之前没传完的任务，
+            // 并请手表补发登录前没被接收的记录
             .onChange(of: accounts.current?.userID) { _, userID in
-                if let userID { uploads.sync(userID: userID) }
+                guard let userID else { return }
+                uploads.sync(userID: userID)
+                inbox.requestRetry()
             }
         }
         .modelContainer(container)
         // 冷启动也算回到前台：杀掉重开后没传完的任务会接着发
         .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active { inbox.sendPendingDeletions() }
             if phase == .active, let userID = accounts.current?.userID {
                 uploads.sync(userID: userID)
             }

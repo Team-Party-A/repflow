@@ -40,9 +40,10 @@ final class ManualTrainingTests: XCTestCase {
             XCTAssertEqual(training.phase, .rest)
         }
         XCTAssertEqual(training.current?.sets.map(\.exerciseID), ExerciseCatalog.all.map(\.id))
-        XCTAssertEqual(training.current?.sets.count, 7)
-        XCTAssertEqual(training.current?.totalReps, 7)
-        XCTAssertEqual(ManualTraining(fileURL: fileURL).current?.totalReps, 7)
+        XCTAssertEqual(training.current?.sets.count, ExerciseCatalog.all.count)
+        XCTAssertEqual(training.current?.totalReps, ExerciseCatalog.all.count)
+        XCTAssertEqual(
+            ManualTraining(fileURL: fileURL).current?.totalReps, ExerciseCatalog.all.count)
     }
 
     func testRestartRestoresCandidateThenSavedWorkoutAndKeepsHistory() throws {
@@ -74,10 +75,12 @@ final class ManualTrainingTests: XCTestCase {
 
     func testFailedSaveAndEndKeepCandidateAndDiskUntilRetry() throws {
         var failWrite = false
-        let training = ManualTraining(fileURL: fileURL) { data, url in
-            if failWrite { throw CocoaError(.fileWriteOutOfSpace) }
-            try data.write(to: url, options: .atomic)
-        }
+        let training = ManualTraining(
+            fileURL: fileURL,
+            write: { data, url in
+                if failWrite { throw CocoaError(.fileWriteOutOfSpace) }
+                try data.write(to: url, options: .atomic)
+            })
         training.startSet(exerciseID: "push_up", at: start)
         training.endSet(at: start.addingTimeInterval(10))
         training.adjustReps(by: 1)

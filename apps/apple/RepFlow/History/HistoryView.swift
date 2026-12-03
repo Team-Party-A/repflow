@@ -1,11 +1,12 @@
 import SwiftData
 import SwiftUI
 
-/// 历史：当前账号的全部训练，按开始时间倒序、按天分组。统计卡随后续 Issue 做。
+/// 历史：当前账号的全部训练，按开始时间倒序、按天分组。
 struct HistoryView: View {
     let userID: UUID
 
     @EnvironmentObject private var uploads: UploadQueue
+    @EnvironmentObject private var inbox: WatchInbox
     @Query private var workouts: [Workout]
 
     init(userID: UUID) {
@@ -34,10 +35,16 @@ struct HistoryView: View {
     }
 
     var body: some View {
+        let records = WorkoutCardSummary.records(for: workouts, userID: userID)
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     SyncBanner(userID: userID)
+                    if let problem = inbox.problem {
+                        Label(problem, systemImage: "applewatch")
+                            .font(.footnote)
+                            .foregroundStyle(Palette.red)
+                    }
                     if workouts.isEmpty {
                         emptyState
                     }
@@ -47,7 +54,10 @@ struct HistoryView: View {
                             .foregroundStyle(Palette.text2)
                             .padding(.top, 8)
                         ForEach(group.workouts) { workout in
-                            WorkoutRow(workout: workout) {
+                            WorkoutRow(
+                                workout: workout,
+                                recordCount: records[workout.workoutID]?.count ?? 0
+                            ) {
                                 Task { await uploads.retry(userID: userID) }
                             }
                         }
@@ -56,7 +66,7 @@ struct HistoryView: View {
                 .padding(.horizontal, 20)
             }
             .pageBackground()
-            .navigationTitle("历史")
+            .navigationTitle("训练")
             .navigationDestination(for: UUID.self) { workoutID in
                 WorkoutDetailView(userID: userID, workoutID: workoutID)
             }
@@ -77,6 +87,7 @@ struct HistoryView: View {
 
 private struct WorkoutRow: View {
     let workout: Workout
+    let recordCount: Int
     let onRetry: () -> Void
 
     var body: some View {
@@ -85,15 +96,21 @@ private struct WorkoutRow: View {
             NavigationLink(value: workout.workoutID) {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(workout.exerciseIDs.map(ExerciseName.of).joined(separator: " · "))
+                        Text(WorkoutCardSummary.title(for: workout))
                             .font(.body.weight(.semibold))
                             .foregroundStyle(Palette.text)
                             .multilineTextAlignment(.leading)
                         Text(
-                            "\(HistoryFormat.time(workout.startedAt)) · \(workout.exerciseIDs.count) 个动作 · \(workout.sets.count) 组"
+                            "\(HistoryFormat.monthDay(workout.startedAt)) · \(HistoryFormat.rowSubtitle(of: workout))"
                         )
                         .font(.subheadline)
                         .foregroundStyle(Palette.text2)
+                        WorkoutCardStats(workout: workout).padding(.vertical, 5)
+                        if recordCount > 0 {
+                            Label("个人纪录 \(recordCount) 项", systemImage: "trophy")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(Palette.text)
+                        }
                         if status == .failed {
                             Text("同步失败 · 本地记录已保留")
                                 .font(.footnote)

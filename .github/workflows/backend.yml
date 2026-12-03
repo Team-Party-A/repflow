@@ -30,6 +30,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: python3 -m unittest discover -s scripts -p test_ci_scope.py
+      - name: Check Apple and backend exercise IDs
+        run: python3 -m unittest discover -s scripts -p test_exercise_catalog.py
       - id: scope
         run: python3 scripts/ci_scope.py backend
 
@@ -71,6 +73,7 @@ jobs:
         with:
           builder: repflow-ci
           context: backend
+          build-contexts: api_contract=./docs/api
           platforms: linux/${{ matrix.arch }}
           target: test
           tags: ${{ env.TEST_IMAGE }}
@@ -83,6 +86,7 @@ jobs:
         with:
           builder: repflow-ci
           context: backend
+          build-contexts: api_contract=./docs/api
           platforms: linux/${{ matrix.arch }}
           target: runtime
           tags: ${{ env.API_IMAGE }}
@@ -160,6 +164,7 @@ jobs:
         with:
           builder: repflow-ci
           context: backend
+          build-contexts: api_contract=./docs/api
           platforms: linux/${{ matrix.arch }}
           target: runtime
           tags: ghcr.io/team-party-a/repflow-api:sha-${{ github.sha }}-${{ matrix.arch }}
@@ -198,7 +203,7 @@ jobs:
             if [[ "$PUSH_BEFORE" == 0000000000000000000000000000000000000000 ]]; then
               deploy=true
             else
-              changed=$(git diff --name-only "$PUSH_BEFORE" "$GITHUB_SHA" -- backend/ deploy/)
+              changed=$(git diff --name-only "$PUSH_BEFORE" "$GITHUB_SHA" -- backend/ deploy/ docs/api/openapi.yaml docs/api/nutrition.yaml)
               if [[ -n "$changed" ]]; then deploy=true; fi
             fi
           fi

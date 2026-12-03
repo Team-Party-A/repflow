@@ -37,6 +37,11 @@ final class Workout {
     var uploadStateRaw: String
     /// 后端回执确认过的最高版本，只增不减
     var confirmedRevision: Int32?
+    /// 手表实测，仅供本地详情页展示。
+    var averageHeartRate: Int?
+    var maximumHeartRate: Int?
+    var activeEnergyKcal: Int?
+    var heartRateSeries: Data?
     /// 手表结束消息已处理过；之后重复的结束消息不能覆盖手机上的编辑
     var endHandoffReceived: Bool
     @Relationship(deleteRule: .cascade, inverse: \WorkoutSet.workout)
@@ -94,6 +99,15 @@ final class WorkoutSet {
     var setEndedAt: Date?
     /// 手表首次发来时的序号；position 可被编辑，这个不变
     var watchSetIndex: Int?
+    /// 可选 Data 允许旧 SwiftData 记录按轻量迁移读取。
+    var repMetricsData: Data?
+
+    var repMetrics: [RepMetric]? {
+        guard let repMetricsData else { return nil }
+        return try? JSONDecoder().decode([RepMetric].self, from: repMetricsData)
+    }
+    var averageHeartRate: Int?
+    var maximumHeartRate: Int?
 
     init(
         setID: UUID = UUID(), position: Int, exerciseID: String, finalRepCount: Int,
@@ -178,11 +192,27 @@ final class DeletedWorkout {
     /// 沿用被删训练的结束交接标记，删除后重复的结束消息仍能认出来
     var endHandoffReceived: Bool
 
+    /// nil 是旧版删除标记，由保留的手表组 ID 识别来源；收到手表回执后置为 false。
+    var pendingWatchDeletion: Bool?
+
     init(workoutID: UUID, userID: UUID, revision: Int32, endHandoffReceived: Bool) {
         self.workoutID = workoutID
         self.userID = userID
         self.revision = revision
         self.endHandoffReceived = endHandoffReceived
+    }
+}
+
+/// 收到过的手表组 ID 及所属训练，供手表补发去重。组或训练删掉后仍保留，挡住旧补发把它恢复；
+/// 不过期，退出登录也不清。不存原始消息内容
+@Model
+final class SetIDRecord {
+    @Attribute(.unique) var setID: UUID
+    var workoutID: UUID
+
+    init(setID: UUID, workoutID: UUID) {
+        self.setID = setID
+        self.workoutID = workoutID
     }
 }
 

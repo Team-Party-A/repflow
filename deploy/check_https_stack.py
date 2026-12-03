@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
+import nutrition_check
 from https_probe import STATUS_PATH, TLSCheckError, probe
 from release_probe import status_of, status_path
 from test_https_probe import create_test_certificates
@@ -145,7 +146,11 @@ def check():
             manager.activate(recreate=True)
             original = verify()
             for path in (
+                "/api/v1/nutrition/foods",
+                "/api/v1/nutrition/analyses",
                 "/health",
+                "/docs",
+                "/docs/openapi.yaml",
                 STATUS_PATH,
                 "/api/v1/auth/login",
                 "/api/v1/workouts",
@@ -155,11 +160,58 @@ def check():
             for path, status in (
                 ("/api/v1/auth/login", 405),
                 ("/api/v1/workouts", 401),
+                ("/api/v1/nutrition/foods", 401),
+                ("/api/v1/nutrition/meals/00000000-0000-4000-8000-000000000001", 401),
+                ("/api/v1/nutrition/admin", 404),
                 ("/api/v1/unknown", 404),
+                ("/docs/missing", 404),
+                ("/openapi.json", 404),
             ):
                 expect_route(
                     f"https://127.0.0.1:{https_port}{path}", status, tls_context
                 )
+            docs_url = f"https://127.0.0.1:{https_port}"
+            contracts = source.parent / "docs/api"
+            for path, media_type, marker in (
+                ("/docs", "text/html", b"/docs/init.js"),
+                ("/docs/init.js", "text/javascript", b"supportedSubmitMethods: []"),
+                ("/docs/swagger-ui-bundle.js", "text/javascript", b"SwaggerUIBundle"),
+                ("/docs/swagger-ui.css", "text/css", b".swagger-ui"),
+                ("/docs/openapi.yaml", "application/yaml", None),
+                ("/docs/nutrition.yaml", "application/yaml", None),
+                ("/docs/licenses.txt", "text/plain", b"Apache License"),
+            ):
+                with urlopen(
+                    docs_url + path, timeout=5, context=tls_context
+                ) as response:
+                    assert response.status == 200, path
+                    assert response.headers.get_content_type() == media_type, path
+                    body = response.read()
+                    if marker is None:
+                        assert body == (contracts / Path(path).name).read_bytes(), path
+                    else:
+                        assert marker in body, path
+            backup_digest = nutrition_check.check(command, docs_url, tls_context)
+            logger.info(
+                "Nutrition HTTPS flow and pre-upgrade archive restore passed: sha256=%s",
+                backup_digest,
+            )
+            for size, expected in ((2 * 1024 * 1024, 401), (4 * 1024 * 1024 + 1, 413)):
+                # 在发送正文前，超限由 nginx 拒绝；允许大小的请求可到达业务鉴权。
+                connection = http.client.HTTPSConnection(
+                    "127.0.0.1", https_port, context=tls_context, timeout=10
+                )
+                try:
+                    connection.putrequest("POST", "/api/v1/nutrition/analyses")
+                    connection.putheader("Content-Type", "image/jpeg")
+                    connection.putheader("Content-Length", str(size))
+                    connection.endheaders()
+                    response = connection.getresponse()
+                    assert response.status == expected, (size, response.status)
+                    if expected == 413:
+                        assert json.load(response)["error"]["code"] == "IMAGE_TOO_LARGE"
+                finally:
+                    connection.close()
             identity = {
                 "run_id": 81,
                 "attempt": 2,

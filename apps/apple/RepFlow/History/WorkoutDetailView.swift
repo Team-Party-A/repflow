@@ -11,10 +11,13 @@ struct WorkoutDetailView: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var inbox: WatchInbox
     @EnvironmentObject private var uploads: UploadQueue
-    @Query private var matches: [Workout]
+    @Query private var workouts: [Workout]
+    let workoutID: UUID
     /// 一条训练最多一个待发任务，失败原因从这里取
     @Query private var tasks: [UploadTask]
+    @State private var savingTemplate = false
     @State private var sheet: SetSheet?
     @State private var isConfirmingDelete = false
     @State private var errorMessage: String?
@@ -33,15 +36,15 @@ struct WorkoutDetailView: View {
 
     init(userID: UUID, workoutID: UUID) {
         self.userID = userID
-        _matches = Query(
-            filter: #Predicate<Workout> { $0.workoutID == workoutID && $0.userID == userID })
+        self.workoutID = workoutID
+        _workouts = Query(filter: WorkoutStore.owned(by: userID))
         _tasks = Query(
             filter: #Predicate<UploadTask> { $0.workoutID == workoutID && $0.userID == userID })
     }
 
     var body: some View {
         Group {
-            if let workout = matches.first {
+            if let workout = workouts.first(where: { $0.workoutID == workoutID }) {
                 content(of: workout)
             }
         }
@@ -62,14 +65,33 @@ struct WorkoutDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(HistoryFormat.monthDay(workout.startedAt)) 训练")
+                    Text(WorkoutCardSummary.title(for: workout))
                         .font(.system(size: 28, weight: .bold))
                         .foregroundStyle(Palette.text)
                     Text(HistoryFormat.timeSpan(of: workout))
                         .foregroundStyle(Palette.text2)
                 }
                 statusBanner(workout.syncStatus)
-                summary(of: workout)
+                WorkoutCardStats(workout: workout).padding(14).card()
+                ForEach(
+                    WorkoutCardSummary.records(for: workouts, userID: userID)[workoutID] ?? [],
+                    id: \.key
+                ) { record in
+                    Label("个人纪录 · \(record.title)", systemImage: "trophy")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Palette.text)
+                }
+                WorkoutHeartSection(workout: workout)
+                Button("另存为模板") { savingTemplate = true }
+                    .disabled(workout.sets.isEmpty)
+                    .sheet(isPresented: $savingTemplate) {
+                        let rows = workout.orderedSets.map {
+                            DraftSet(
+                                exerciseID: $0.exerciseID, reps: $0.finalRepCount,
+                                weightGrams: $0.weightGrams)
+                        }
+                        TemplateEditor(userID: userID, starting: TemplateTarget.from(rows))
+                    }
                 ForEach(workout.exerciseIDs, id: \.self) { exerciseID in
                     group(exerciseID, of: workout)
                 }
@@ -96,10 +118,10 @@ struct WorkoutDetailView: View {
         .alert("删除这次训练？", isPresented: $isConfirmingDelete) {
             Button("取消", role: .cancel) {}
             Button("删除训练", role: .destructive) {
-                if perform({ try $0.delete(workout) }) { dismiss() }
+                if perform({ try $0.delete(workout) }) { finishDeletion() }
             }
         } message: {
-            Text("它将从历史和统计中移除，删除结果会同步到后端。")
+            Text(deletionExplanation(for: workout))
         }
     }
 
@@ -147,24 +169,6 @@ struct WorkoutDetailView: View {
 
     // MARK: 摘要与组
 
-    private func summary(of workout: Workout) -> some View {
-        HStack {
-            tile("\(workout.exerciseIDs.count)", "个动作")
-            tile("\(workout.sets.count)", "组")
-            tile("\(workout.totalReps)", "动作总次数")
-        }
-        .padding(.vertical, 14)
-        .card()
-    }
-
-    private func tile(_ value: String, _ caption: String) -> some View {
-        VStack(spacing: 2) {
-            Text(value).font(.dataNumber).monospacedDigit().foregroundStyle(Palette.text)
-            Text(caption).font(.footnote).foregroundStyle(Palette.text2)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
     private func group(_ exerciseID: String, of workout: Workout) -> some View {
         let sets = workout.orderedSets.filter { $0.exerciseID == exerciseID }
         return VStack(alignment: .leading, spacing: 8) {
@@ -174,6 +178,9 @@ struct WorkoutDetailView: View {
                 .padding(.top, 6)
             ForEach(Array(sets.enumerated()), id: \.element.setID) { index, set in
                 SetRecordRow(number: index + 1, set: set) { sheet = .edit(setID: set.setID) }
+                if set.recordSource == .automatic, let metrics = set.repMetrics, !metrics.isEmpty {
+                    WorkoutRepDetails(metrics: metrics)
+                }
             }
         }
     }
@@ -205,12 +212,14 @@ struct WorkoutDetailView: View {
                     blankReps: false,
                     onDelete: {
                         // 删最后一组等于删整次训练，详情页随之退出
-                        if perform({ try $0.deleteSet(set, of: workout) }), isLast { dismiss() }
+                        if perform({ try $0.deleteSet(set, of: workout) }), isLast {
+                            finishDeletion()
+                        }
                     },
                     deleteConfirmation: isLast
                         ? .init(
                             title: "删除最后一组？",
-                            message: "这次训练只剩这一组，删除后整次训练会从历史和统计中移除，删除结果会同步到后端。",
+                            message: deletionExplanation(for: workout),
                             action: "删除训练")
                         : .init(
                             title: "删除这一组？", message: "本次训练的总组数和动作总次数会随之更新，其他组不变。",
@@ -220,6 +229,17 @@ struct WorkoutDetailView: View {
                     })
             }
         }
+    }
+
+    private func deletionExplanation(for workout: Workout) -> String {
+        workout.origin == .watch
+            ? "整次训练将从手机和后端删除，手表连接后也会删除。"
+            : "整次训练将从手机和后端删除。"
+    }
+
+    private func finishDeletion() {
+        inbox.sendPendingDeletions()
+        dismiss()
     }
 
     /// 写入成功后马上触发上传；失败时给提示，改动已由 store 回滚
@@ -258,6 +278,7 @@ private struct SetRecordRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(set.weightGrams.map { "\(SetInput.weightText(grams: $0)) kg" } ?? "重量未填写")
                     .foregroundStyle(set.weightGrams == nil ? Palette.text2 : Palette.text)
+                if let bpm = set.averageHeartRate { Text("本组平均心率 \(bpm) bpm").font(.footnote) }
                 Text(source).font(.footnote).foregroundStyle(Palette.text2)
                 if let span = timeSpan {
                     Text(span).font(.footnote).foregroundStyle(Palette.text2)
