@@ -43,6 +43,16 @@ final class AccountStore: ObservableObject {
         ).first
     }
 
+    /// 单条输入规则的实时校验状态
+    struct RuleCheck: Identifiable, Equatable, Sendable {
+        let id: String
+        let title: String
+        let isMet: Bool
+    }
+
+    static let usernameLengthRange = 3...32
+    static let passwordLengthRange = 8...128
+
     func register(username: String, password: String) async throws {
         try signIn(
             with: await client().register(Credentials(username: username, password: password)))
@@ -50,6 +60,23 @@ final class AccountStore: ObservableObject {
 
     func login(username: String, password: String) async throws {
         try signIn(with: await client().login(Credentials(username: username, password: password)))
+    }
+
+    /// 修改当前账号密码；旧密码错误保留当前登录态，token 失效时标记重新登录
+    func changePassword(current currentPassword: String, new newPassword: String) async throws {
+        guard let account = current, let token = keychain.token(for: account.userID) else {
+            throw AccountError.sessionExpired
+        }
+        do {
+            try await client().changePassword(
+                current: currentPassword, new: newPassword, token: token)
+            logger.info("password changed: user=\(account.userID)")
+        } catch APIError.server(401, "AUTH_REQUIRED", _), APIError.badResponse(401) {
+            expireToken(token, for: account.userID)
+            throw AccountError.sessionExpired
+        } catch APIError.server(401, "INVALID_CREDENTIALS", _) {
+            throw AccountError.wrongCurrentPassword
+        }
     }
 
     /// D-31：只清 token，本地训练和 Account 记录一条不删，同账号再登录还能看到并续传。
@@ -86,6 +113,99 @@ final class AccountStore: ObservableObject {
         logger.warning("token rejected by server, needs relogin: user=\(userID)")
     }
 
+    /// 用户名实时规则：3–32 位，且仅含 ASCII 字母、数字和下划线
+    static func usernameRules(for username: String) -> [RuleCheck] {
+        let count = username.unicodeScalars.count
+        let lengthMet = usernameLengthRange.contains(count)
+        let charactersMet = !username.isEmpty && username.wholeMatch(of: /[A-Za-z0-9_]+/) != nil
+        return [
+            RuleCheck(id: "length", title: "长度 3–32 位（已输入 \(count)）", isMet: lengthMet),
+            RuleCheck(id: "characters", title: "仅含英文字母、数字和下划线", isMet: charactersMet),
+        ]
+    }
+
+    /// 密码实时规则：按 Unicode 码点计长 8–128 个字符，不去空格或截断
+    static func passwordRules(for password: String) -> [RuleCheck] {
+        let count = password.unicodeScalars.count
+        return [
+            RuleCheck(
+                id: "length",
+                title: "长度 8–128 个字符（已输入 \(count)）",
+                isMet: passwordLengthRange.contains(count))
+        ]
+    }
+
+    static func canRegister(username: String, password: String, confirmPassword: String) -> Bool {
+        registrationInputError(
+            username: username, password: password, confirmPassword: confirmPassword) == nil
+    }
+
+    static func registrationInputError(
+        username: String, password: String, confirmPassword: String
+    ) -> String? {
+        if let message = inputError(username: username, password: password, isRegistering: true) {
+            return message
+        }
+        if confirmPassword.isEmpty { return "请再次输入密码" }
+        if confirmPassword != password { return "两次输入的密码不一致" }
+        return nil
+    }
+
+    static func canChangePassword(current: String, new: String, confirm: String) -> Bool {
+        changePasswordInputError(current: current, new: new, confirm: confirm) == nil
+    }
+
+    static func changePasswordInputError(
+        current: String, new: String, confirm: String
+    ) -> String? {
+        if current.isEmpty { return "请输入旧密码" }
+        if new.isEmpty { return "请输入新密码" }
+        if !passwordLengthRange.contains(new.unicodeScalars.count) {
+            return "新密码需 8–128 个字符"
+        }
+        if confirm.isEmpty { return "请再次输入新密码" }
+        if confirm != new { return "两次输入的新密码不一致" }
+        return nil
+    }
+
+    static func logoutConfirmationTitle(unsyncedCount: Int) -> String {
+        unsyncedCount > 0 ? "还有 \(unsyncedCount) 条记录未上传，仍要退出登录吗？" : "退出登录？"
+    }
+
+    /// 账号页面统一错误映射：仅输出清晰中文，不暴露状态码或英文原文
+    static func authErrorMessage(for error: Error, isChangingPassword: Bool = false) -> String {
+        switch error {
+        case let accountError as AccountError:
+            return accountError.errorDescription ?? "操作失败，请稍后重试"
+        case let keychainError as KeychainError:
+            logger.error("keychain error: \(keychainError.localizedDescription)")
+            return "保存登录状态失败，请重试"
+        case APIError.unreachable:
+            return "网络不可用，请检查网络连接后重试"
+        case APIError.server(_, "USERNAME_TAKEN", _):
+            return "用户名已被使用"
+        case APIError.server(_, "INVALID_CREDENTIALS", _):
+            return isChangingPassword ? "旧密码错误" : "用户名或密码错误"
+        case APIError.server(_, "AUTH_REQUIRED", _):
+            return "登录已失效，请重新登录"
+        case APIError.server(_, "VALIDATION_ERROR", _):
+            return isChangingPassword ? "新密码需 8–128 个字符" : "用户名或密码格式不正确，请检查后重试"
+        case APIError.server(_, "INVALID_REQUEST", _):
+            return "请求格式异常，请稍后重试"
+        case APIError.server(_, "INTERNAL_ERROR", _), APIError.server(_, "SERVICE_UNAVAILABLE", _):
+            return "服务器暂时不可用，请稍后重试"
+        case APIError.server(let status, _, _) where status >= 500:
+            return "服务器暂时不可用，请稍后重试"
+        case APIError.badResponse(let status):
+            return status >= 500 ? "服务器暂时不可用，请稍后重试" : "服务器响应异常，请稍后重试"
+        case APIError.undecodable:
+            return "服务器响应异常，请稍后重试"
+        default:
+            logger.error("unexpected auth error: \(error)")
+            return "操作失败，请稍后重试"
+        }
+    }
+
     /// 注册时按契约先在本地拦下必然 422 的输入，提示更具体；登录只查非空，其余由后端判定
     static func inputError(username: String, password: String, isRegistering: Bool) -> String? {
         if username.isEmpty || password.isEmpty { return "请填写用户名和密码" }
@@ -94,7 +214,9 @@ final class AccountStore: ObservableObject {
             return "用户名需 3–32 位，只能用字母、数字和下划线"
         }
         // 契约按 Unicode 码点计长，不能用 String.count（按字形簇）
-        if !(15...128).contains(password.unicodeScalars.count) { return "密码需 15–128 个字符" }
+        if !passwordLengthRange.contains(password.unicodeScalars.count) {
+            return "密码需 8–128 个字符"
+        }
         return nil
     }
 
@@ -139,8 +261,17 @@ final class AccountStore: ObservableObject {
 
 enum AccountError: Error, LocalizedError {
     case serverNotConfigured
+    case sessionExpired
+    case wrongCurrentPassword
 
     var errorDescription: String? {
-        "未配置后端地址：在 Config/Local.xcconfig 填写 REPFLOW_API_BASE_URL 后重新构建"
+        switch self {
+        case .serverNotConfigured:
+            return "尚未配置服务器地址，请联系管理员或检查应用配置"
+        case .sessionExpired:
+            return "登录已失效，请重新登录"
+        case .wrongCurrentPassword:
+            return "旧密码错误"
+        }
     }
 }
