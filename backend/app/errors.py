@@ -60,6 +60,8 @@ def install_error_handlers(application: FastAPI) -> None:
         known = {
             "username",
             "password",
+            "current_password",
+            "new_password",
             "revision",
             "record_kind",
             "started_at",

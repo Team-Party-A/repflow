@@ -82,7 +82,7 @@ async def test_case_insensitive_and_concurrent_registration_is_unique(account_cl
         {"username": "测试账号"},
         {"username": "new\n"},
         {"username": "abc' OR 1=1"},
-        {"password": "x" * 14},
+        {"password": "x" * 7},
         {"password": "x" * 129},
         {"username": 123},
         {"password": 123},
@@ -106,7 +106,8 @@ async def test_invalid_credentials_do_not_echo_input(account_client, caplog, cha
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "username,password", [("a_0", "密码🙂" * 5), ("a" * 32, "x" * 128)]
+    "username,password",
+    [("a_0", "密码🙂a密码🙂a"), ("a_1", "密码🙂" * 5), ("a" * 32, "x" * 128)],
 )
 async def test_valid_input_boundaries(account_client, username, password):
     _, client = account_client
@@ -427,3 +428,229 @@ async def test_database_session_insert_failure_rolls_back_user(account_client):
     async with application.state.database_sessions() as session:
         assert (await session.scalars(select(User))).all() == []
         assert (await session.scalars(select(LoginSession))).all() == []
+
+
+@pytest.mark.asyncio
+async def test_change_password_keeps_current_session_and_revokes_others(account_client):
+    application, client = account_client
+    current = (await register(client)).json()
+    other_device = (
+        await client.post(
+            "/api/v1/auth/login", json={"username": "account_one", "password": PASSWORD}
+        )
+    ).json()
+    other_user = (await register(client, "other_user")).json()
+    new_password = " 新密码🙂123"
+    assert len(new_password) == 8
+
+    response = await client.post(
+        "/api/v1/auth/password",
+        headers=bearer(current["access_token"]),
+        json={"current_password": PASSWORD, "new_password": new_password},
+    )
+    assert response.status_code == 204 and response.content == b""
+    assert response.headers["cache-control"] == "no-store"
+
+    # 其他设备的会话被撤销，当前会话与其他账号不受影响。
+    revoked = await client.get(
+        "/api/v1/workouts", headers=bearer(other_device["access_token"])
+    )
+    assert revoked.status_code == 401
+    assert revoked.json()["error"]["code"] == "AUTH_REQUIRED"
+    assert (
+        await client.get("/api/v1/workouts", headers=bearer(current["access_token"]))
+    ).status_code == 200
+    assert (
+        await client.get("/api/v1/workouts", headers=bearer(other_user["access_token"]))
+    ).status_code == 200
+
+    # 旧密码拒绝登录，新密码按原样（含前导空格）校验通过。
+    assert (
+        await client.post(
+            "/api/v1/auth/login", json={"username": "account_one", "password": PASSWORD}
+        )
+    ).status_code == 401
+    assert (
+        await client.post(
+            "/api/v1/auth/login",
+            json={"username": "account_one", "password": new_password.strip()},
+        )
+    ).status_code == 422
+    assert (
+        await client.post(
+            "/api/v1/auth/login",
+            json={"username": "account_one", "password": new_password},
+        )
+    ).status_code == 200
+
+    async with application.state.database_sessions() as session:
+        user = await session.get(User, UUID(current["user_id"]))
+        assert user.password_hash.startswith("$argon2id$")
+        assert auth.passwords.verify(new_password, user.password_hash)
+        assert not auth.passwords.verify(PASSWORD, user.password_hash)
+        kept = await session.get(
+            LoginSession, auth.token_digest(current["access_token"])
+        )
+        dropped = await session.get(
+            LoginSession, auth.token_digest(other_device["access_token"])
+        )
+        assert kept.revoked_at is None and dropped.revoked_at is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wrong_password", ["x", "wrong current password"])
+async def test_change_password_wrong_current_keeps_password_and_sessions(
+    account_client, wrong_password
+):
+    application, client = account_client
+    current = (await register(client)).json()
+    other_device = (
+        await client.post(
+            "/api/v1/auth/login", json={"username": "account_one", "password": PASSWORD}
+        )
+    ).json()
+    async with application.state.database_sessions() as session:
+        before_hash = (await session.get(User, UUID(current["user_id"]))).password_hash
+
+    response = await client.post(
+        "/api/v1/auth/password",
+        headers=bearer(current["access_token"]),
+        json={"current_password": wrong_password, "new_password": "newpass123"},
+    )
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json()["error"]["code"] == "INVALID_CREDENTIALS"
+    assert response.json()["error"]["message"] == "旧密码错误"
+
+    async with application.state.database_sessions() as session:
+        after_hash = (await session.get(User, UUID(current["user_id"]))).password_hash
+        assert after_hash == before_hash
+        assert (
+            await session.get(
+                LoginSession, auth.token_digest(other_device["access_token"])
+            )
+        ).revoked_at is None
+    assert (
+        await client.post(
+            "/api/v1/auth/login", json={"username": "account_one", "password": PASSWORD}
+        )
+    ).status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "changes,expected_paths",
+    [
+        ({"current_password": ""}, ["/current_password"]),
+        ({"current_password": "x" * 129}, ["/current_password"]),
+        ({"new_password": "x" * 7}, ["/new_password"]),
+        ({"new_password": "x" * 129}, ["/new_password"]),
+        ({"current_password": 123}, ["/current_password"]),
+        ({"new_password": None}, ["/new_password"]),
+        ({"private-extra-key": "must-not-echo"}, []),
+    ],
+)
+async def test_change_password_invalid_payload_does_not_echo(
+    account_client, caplog, changes, expected_paths
+):
+    _, client = account_client
+    current = (await register(client)).json()
+    payload = {"current_password": PASSWORD, "new_password": "valid_new_pw"} | changes
+    response = await client.post(
+        "/api/v1/auth/password",
+        headers=bearer(current["access_token"]),
+        json=payload,
+    )
+    assert response.status_code == 422
+    assert response.headers["cache-control"] == "no-store"
+    body = response.json()["error"]
+    assert body["code"] == "VALIDATION_ERROR"
+    assert [item["path"] for item in body["fields"]] == expected_paths
+    assert PASSWORD not in response.text + caplog.text
+    assert "valid_new_pw" not in response.text + caplog.text
+    for value in changes.values():
+        if isinstance(value, str) and len(value) > 6:
+            assert value not in response.text + caplog.text
+    assert "private-extra-key" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_change_password_requires_active_session(account_client, monkeypatch):
+    _, client = account_client
+    body = {"current_password": PASSWORD, "new_password": "valid_new_pw"}
+    for headers in (
+        {},
+        {"Authorization": "Basic not-a-token"},
+        {"Authorization": "Bearer unknown-token"},
+    ):
+        response = await client.post(
+            "/api/v1/auth/password", headers=headers, json=body
+        )
+        assert response.status_code == 401
+        assert response.headers["www-authenticate"] == "Bearer"
+        assert response.json()["error"]["code"] == "AUTH_REQUIRED"
+
+    issued_at = datetime(2026, 1, 1, tzinfo=UTC)
+    monkeypatch.setattr(auth, "now_utc", lambda: issued_at)
+    first = (await register(client)).json()
+    await client.post("/api/v1/auth/logout", headers=bearer(first["access_token"]))
+    revoked = await client.post(
+        "/api/v1/auth/password", headers=bearer(first["access_token"]), json=body
+    )
+    assert revoked.status_code == 401
+    assert revoked.json()["error"]["code"] == "AUTH_REQUIRED"
+
+    second = (
+        await client.post(
+            "/api/v1/auth/login", json={"username": "account_one", "password": PASSWORD}
+        )
+    ).json()
+    monkeypatch.setattr(auth, "now_utc", lambda: issued_at + timedelta(days=365))
+    expired = await client.post(
+        "/api/v1/auth/password", headers=bearer(second["access_token"]), json=body
+    )
+    assert expired.status_code == 401
+    assert expired.json()["error"]["code"] == "AUTH_REQUIRED"
+
+
+@pytest.mark.asyncio
+async def test_change_password_rejects_session_revoked_during_hashing(
+    account_client, monkeypatch
+):
+    application, client = account_client
+    first = (await register(client)).json()
+    second = (
+        await client.post(
+            "/api/v1/auth/login", json={"username": "account_one", "password": PASSWORD}
+        )
+    ).json()
+    async with application.state.database_sessions() as session:
+        before_hash = (await session.get(User, UUID(first["user_id"]))).password_hash
+
+    original = auth.password_work
+
+    async def revoke_after_hash(request, function, *arguments):
+        result = await original(request, function, *arguments)
+        if function is auth.passwords.hash:
+            logout_response = await client.post(
+                "/api/v1/auth/logout", headers=bearer(first["access_token"])
+            )
+            assert logout_response.status_code == 204
+        return result
+
+    monkeypatch.setattr(auth, "password_work", revoke_after_hash)
+    response = await client.post(
+        "/api/v1/auth/password",
+        headers=bearer(first["access_token"]),
+        json={"current_password": PASSWORD, "new_password": "newpass123"},
+    )
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "AUTH_REQUIRED"
+    async with application.state.database_sessions() as session:
+        assert (
+            await session.get(User, UUID(first["user_id"]))
+        ).password_hash == before_hash
+        assert (
+            await session.get(LoginSession, auth.token_digest(second["access_token"]))
+        ).revoked_at is None
