@@ -632,7 +632,7 @@ async def test_change_password_rejects_session_revoked_during_hashing(
 
     async def revoke_after_hash(request, function, *arguments):
         result = await original(request, function, *arguments)
-        if function is auth.passwords.hash:
+        if function == auth.passwords.hash:
             logout_response = await client.post(
                 "/api/v1/auth/logout", headers=bearer(first["access_token"])
             )

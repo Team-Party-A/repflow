@@ -358,10 +358,11 @@ final class AccountStoreTests: XCTestCase {
         for sample in samples {
             let text = AccountStore.authErrorMessage(for: sample)
             XCTAssertFalse(text.isEmpty)
-            XCTAssertNil(text.range(of: /[A-Za-z]/), "包含英文: \(text)")
-            XCTAssertNil(text.range(of: /[0-9]{3}/), "包含状态码: \(text)")
+            XCTAssertNil(text.firstMatch(of: /[A-Za-z]/), "包含英文: \(text)")
+            XCTAssertNil(text.firstMatch(of: /[0-9]{3}/), "包含状态码: \(text)")
         }
-        XCTAssertNil(APIError.badResponse(status: 502).errorDescription?.range(of: /[A-Za-z0-9]/))
+        XCTAssertNil(
+            APIError.badResponse(status: 502).errorDescription?.firstMatch(of: /[A-Za-z0-9]/))
         XCTAssertEqual(
             AccountStore.authErrorMessage(for: APIError.unreachable(.notConnectedToInternet)),
             "网络不可用，请检查网络连接后重试")
