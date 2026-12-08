@@ -9,6 +9,7 @@ services:
       - "${TLS_STATE_DIR:?Set TLS_STATE_DIR}/letsencrypt:/etc/letsencrypt:ro"
       - "${TLS_STATE_DIR}/webroot:/var/www/acme:ro"
       - "${TLS_STATE_DIR}/status:/var/www/tls-status:ro"
+      - "${WEB_DIST_DIR:-./web-placeholder}:/var/www/web:ro"
   certbot:
     image: certbot/certbot:v5.9.0@sha256:bc93cb710b413e6b456d622f9b0133b3e109c0a78c2ed9976af43d209b0a1805
     profiles: [tls-tools]

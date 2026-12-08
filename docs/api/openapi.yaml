@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
   title: RepFlow 手机与后端接口
-  version: 1.0.0
-  summary: '1.0.0 已冻结；改字段须走契约 PR，由后端与 iOS 负责人共同批准。不代表业务接口已经实现'
+  version: 1.1.0
+  summary: '1.1.0（#173）：密码最短长度调整为 8 并追加修改密码接口；改字段须走契约 PR，由后端与 iOS 负责人共同批准。'
   description: |
     依据 docs/requirements/01-ios.md、02-watch.md、03-backend.md、
     docs/prototype/README.md、docs/adr/0001-backend-stack.md，
@@ -86,7 +86,7 @@ servers:
 security:
   - bearerAuth: []
 tags:
-  - {name: 账号, description: 注册、登录和当前会话注销}
+  - {name: 账号, description: 注册、登录、修改密码和当前会话注销}
   - {name: 训练, description: 手机单向上传、删除和只读查询}
 paths:
   /auth/register:
@@ -135,6 +135,33 @@ paths:
       responses:
         '204': {description: 当前会话已撤销，无响应正文}
         '401': {$ref: '#/components/responses/AuthRequired'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /auth/password:
+    post:
+      tags: [账号]
+      operationId: changePassword
+      summary: 修改当前账号密码并撤销其他设备会话
+      description: |
+        校验当前有效 Bearer token 及 current_password 后更新密码哈希，并原子撤销该账号除当前会话外的全部有效会话。
+        当前会话保持有效，无需重新登录；current_password 错误返回 401 INVALID_CREDENTIALS，不修改密码也不撤销任何会话。
+        token 缺失、无效、已撤销或过期返回 401 AUTH_REQUIRED。
+      x-requirements: [REQ-IOS-002, REQ-BE-002]
+      requestBody: {$ref: '#/components/requestBodies/ChangePassword'}
+      responses:
+        '204': {description: 密码已更新且其他会话已撤销，当前会话保持有效，无响应正文}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401':
+          description: AUTH_REQUIRED 表示 token 缺失、无效、已撤销或过期；INVALID_CREDENTIALS 表示旧密码错误（当前会话保持有效）
+          headers:
+            WWW-Authenticate: {schema: {type: string, const: Bearer}, description: 受保护请求的 401 必须携带此头}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              examples:
+                authRequired: {value: {error: {code: AUTH_REQUIRED, message: 请重新登录, fields: []}}}
+                invalidCredentials: {value: {error: {code: INVALID_CREDENTIALS, message: 旧密码错误, fields: []}}}
+        '422': {$ref: '#/components/responses/ValidationError'}
         '500': {$ref: '#/components/responses/InternalError'}
         '503': {$ref: '#/components/responses/Unavailable'}
   /workouts:
@@ -241,7 +268,14 @@ components:
       required: [username, password]
       properties:
         username: {type: string, minLength: 3, maxLength: 32, pattern: '^[A-Za-z0-9_]+$', description: ASCII 字母不区分大小写，响应统一小写，不去空格}
-        password: {type: string, minLength: 15, maxLength: 128, writeOnly: true, description: 按 Unicode 码点计长，原样验证，不去空格或截断}
+        password: {type: string, minLength: 8, maxLength: 128, writeOnly: true, description: 按 Unicode 码点计长，原样验证，不去空格或截断（1.1.0 由 15 下调至 8，兼容既有账号）}
+    ChangePassword:
+      type: object
+      additionalProperties: false
+      required: [current_password, new_password]
+      properties:
+        current_password: {type: string, minLength: 1, maxLength: 128, writeOnly: true, description: 当前密码；按 Unicode 码点计长，原样验证，不去空格或截断。非空但错误时返回 401 INVALID_CREDENTIALS}
+        new_password: {type: string, minLength: 8, maxLength: 128, writeOnly: true, description: 新密码；按 Unicode 码点计长，原样验证，不去空格或截断}
     AuthResult:
       type: object
       additionalProperties: false
@@ -331,6 +365,12 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/Credentials'}
           example: {username: demo_user, password: 'example passphrase 2026'}
+    ChangePassword:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ChangePassword'}
+          example: {current_password: 'example passphrase 2026', new_password: 'updated passphrase 2026'}
   responses:
     Authenticated:
       description: 已登录；expires_at 为本次签发时刻加固定 365×24 小时

@@ -144,11 +144,13 @@ final class AccountStoreTests: XCTestCase {
 
     func testRegisterRejectsTakenUsernameAndShortPassword() async {
         XCTAssertEqual(
-            AccountStore.inputError(username: "alice", password: "short", isRegistering: true),
-            "密码需 15–128 个字符")
+            AccountStore.inputError(username: "alice", password: "1234567", isRegistering: true),
+            "密码需 8–128 个字符")
+        XCTAssertNil(
+            AccountStore.inputError(username: "alice", password: "密码🙂a密码🙂a", isRegistering: true))
         XCTAssertEqual(
             AccountStore.inputError(
-                username: "a b", password: String(repeating: "x", count: 15), isRegistering: true),
+                username: "a b", password: String(repeating: "x", count: 8), isRegistering: true),
             "用户名需 3–32 位，只能用字母、数字和下划线")
         XCTAssertNil(AccountStore.inputError(username: "a", password: "b", isRegistering: false))
 
@@ -231,5 +233,141 @@ final class AccountStoreTests: XCTestCase {
         await store.logout()
         XCTAssertNil(store.current)
         XCTAssertNil(keychain.token(for: userA))
+    }
+
+    func testLiveValidationRulesAndConfirmPassword() {
+        let shortUser = AccountStore.usernameRules(for: "ab")
+        XCTAssertEqual(shortUser.map(\.isMet), [false, true])
+        let badChars = AccountStore.usernameRules(for: "a b!")
+        XCTAssertEqual(badChars.map(\.isMet), [true, false])
+        let validUser = AccountStore.usernameRules(for: "User_01")
+        XCTAssertEqual(validUser.map(\.isMet), [true, true])
+
+        // 密码按 Unicode 码点计长：7 个码点不达标，8 个码点（含中文与 emoji）达标
+        XCTAssertEqual(AccountStore.passwordRules(for: "密码🙂1234").map(\.isMet), [false])
+        XCTAssertEqual(AccountStore.passwordRules(for: " 密码🙂1234").map(\.isMet), [true])
+        XCTAssertEqual(
+            AccountStore.passwordRules(for: String(repeating: "x", count: 129)).map(\.isMet),
+            [false])
+
+        XCTAssertFalse(
+            AccountStore.canRegister(
+                username: "alice", password: "password1", confirmPassword: "password2"))
+        XCTAssertEqual(
+            AccountStore.registrationInputError(
+                username: "alice", password: "password1", confirmPassword: "password2"),
+            "两次输入的密码不一致")
+        XCTAssertTrue(
+            AccountStore.canRegister(
+                username: "alice", password: "password1", confirmPassword: "password1"))
+
+        XCTAssertEqual(
+            AccountStore.changePasswordInputError(
+                current: "oldpass1", new: "short", confirm: "short"),
+            "新密码需 8–128 个字符")
+        XCTAssertEqual(
+            AccountStore.changePasswordInputError(
+                current: "oldpass1", new: "newpass1", confirm: "newpass2"),
+            "两次输入的新密码不一致")
+        XCTAssertTrue(
+            AccountStore.canChangePassword(
+                current: "old", new: "newpass1", confirm: "newpass1"))
+        XCTAssertEqual(AccountStore.logoutConfirmationTitle(unsyncedCount: 0), "退出登录？")
+        XCTAssertEqual(
+            AccountStore.logoutConfirmationTitle(unsyncedCount: 3),
+            "还有 3 条记录未上传，仍要退出登录吗？")
+    }
+
+    func testChangePasswordSuccessKeepsCurrentTokenAndSession() async throws {
+        stubServer()
+        try await store.login(username: "alice", password: "correct horse battery")
+        StubURLProtocol.requests = []
+        StubURLProtocol.handler = { _ in (204, Data()) }
+
+        try await store.changePassword(current: "correct horse battery", new: "newpass1")
+        let request = try XCTUnwrap(StubURLProtocol.requests.first)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.path(), "/api/v1/auth/password")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer token-a")
+        let sent = try JSONSerialization.jsonObject(with: request.httpBody!) as? [String: String]
+        XCTAssertEqual(
+            sent, ["current_password": "correct horse battery", "new_password": "newpass1"])
+        XCTAssertEqual(store.current?.userID, userA)
+        XCTAssertEqual(keychain.token(for: userA), "token-a")
+        XCTAssertFalse(store.isSessionExpired)
+    }
+
+    func testChangePasswordWrongOldPasswordKeepsSessionAlive() async throws {
+        stubServer()
+        try await store.login(username: "alice", password: "correct horse battery")
+        StubURLProtocol.handler = { _ in
+            (
+                401,
+                Data(
+                    #"{"error":{"code":"INVALID_CREDENTIALS","message":"旧密码错误","fields":[]}}"#
+                        .utf8)
+            )
+        }
+        do {
+            try await store.changePassword(current: "wrong", new: "newpass1")
+            XCTFail("旧密码错误应抛错")
+        } catch {
+            XCTAssertEqual(
+                AccountStore.authErrorMessage(for: error, isChangingPassword: true), "旧密码错误")
+        }
+        XCTAssertEqual(store.current?.userID, userA)
+        XCTAssertEqual(keychain.token(for: userA), "token-a")
+        XCTAssertFalse(store.isSessionExpired)
+    }
+
+    func testChangePasswordExpiredTokenMarksSessionExpired() async throws {
+        stubServer()
+        try await store.login(username: "alice", password: "correct horse battery")
+        StubURLProtocol.handler = { _ in
+            (
+                401,
+                Data(#"{"error":{"code":"AUTH_REQUIRED","message":"请重新登录","fields":[]}}"#.utf8)
+            )
+        }
+        do {
+            try await store.changePassword(current: "correct horse battery", new: "newpass1")
+            XCTFail("token 失效应抛错")
+        } catch {
+            XCTAssertEqual(
+                AccountStore.authErrorMessage(for: error, isChangingPassword: true),
+                "登录已失效，请重新登录")
+        }
+        XCTAssertNil(keychain.token(for: userA))
+        XCTAssertTrue(store.isSessionExpired)
+    }
+
+    func testAuthErrorMessagesContainNoHTTPStatusOrEnglish() {
+        let samples: [Error] = [
+            APIError.unreachable(.notConnectedToInternet),
+            APIError.server(status: 409, code: "USERNAME_TAKEN", message: "taken"),
+            APIError.server(status: 401, code: "INVALID_CREDENTIALS", message: "bad"),
+            APIError.server(status: 503, code: "SERVICE_UNAVAILABLE", message: "down"),
+            APIError.server(status: 500, code: "INTERNAL_ERROR", message: "boom"),
+            APIError.server(status: 422, code: "VALIDATION_ERROR", message: "invalid"),
+            APIError.badResponse(status: 502),
+            APIError.badResponse(status: 400),
+            APIError.undecodable,
+            AccountError.serverNotConfigured,
+            KeychainError(operation: "add", userID: userA, status: -34018),
+        ]
+        for sample in samples {
+            let text = AccountStore.authErrorMessage(for: sample)
+            XCTAssertFalse(text.isEmpty)
+            XCTAssertNil(text.firstMatch(of: /[A-Za-z]/), "包含英文: \(text)")
+            XCTAssertNil(text.firstMatch(of: /[0-9]{3}/), "包含状态码: \(text)")
+        }
+        XCTAssertNil(
+            APIError.badResponse(status: 502).errorDescription?.firstMatch(of: /[A-Za-z0-9]/))
+        XCTAssertEqual(
+            AccountStore.authErrorMessage(for: APIError.unreachable(.notConnectedToInternet)),
+            "网络不可用，请检查网络连接后重试")
+        XCTAssertEqual(
+            AccountStore.authErrorMessage(for: APIError.badResponse(status: 503)),
+            "服务器暂时不可用，请稍后重试")
     }
 }

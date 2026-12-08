@@ -262,7 +262,7 @@ systemctl --user list-timers repflow-cert-renew.timer
 
 ## 9. 在线 API 文档（#107）
 
-助教和组员可在已部署的 HTTPS 入口打开 `/docs` 查看只读文档，无需登录。`/docs/openapi.yaml` 提供仓库中的 [OpenAPI 1.0.0](api/openapi.yaml) 原文。Swagger UI 5.35.0 的资源随镜像发布，页面关闭试调用。账号和训练接口继续按现有契约鉴权。
+助教和组员可在已部署的 HTTPS 入口打开 `/docs` 查看只读文档，无需登录。`/docs/openapi.yaml` 提供仓库中的 [OpenAPI 1.1.0](api/openapi.yaml) 原文。Swagger UI 5.35.0 的资源随镜像发布，页面关闭试调用。账号和训练接口继续按现有契约鉴权。
 
 镜像构建使用 `--build-context api_contract=docs/api`，直接复制契约原文。更新 Swagger UI 时需同时更新版本、发布包校验和并复测页面。每次涉及契约的发布都执行构建和 HTTPS 检查，核对线上文档可下载且与对应提交逐字节一致。
 
@@ -290,3 +290,38 @@ systemctl --user list-timers repflow-cert-renew.timer
 | 核对单次识别的查库、模型用量、时延与成本 | `metrics <识别 UUID>` |
 
 用户必须主动投稿才会把私人食物送审，审核查看的是食物资料。改版或合并保留历史引用，已经保存的餐次按当时版本展示。
+
+
+## 10. Web 看板静态托管与占位页（#173）
+
+HTTPS 入口（对外仅暴露 nginx 的 `80` / `8080` 端口）同时承担 Web 看板静态文件托管与 `/api/v1/*` 反向代理，前后端同源部署，无需额外 CORS 配置或开放新端口。HTTP `80` 端口仍只服务 ACME HTTP-01 验证，其余路径（含 `/`）返回 `404`。
+
+### 路由与缓存策略
+
+- `/api/v1/*`（白名单内含 `auth/register`、`auth/login`、`auth/logout`、`auth/password`、`workouts`、`nutrition`）、`/health`、`/docs` 及 `/.well-known/repflow-*` 按原有规则优先匹配。
+- 未列入白名单的 `/api`、`/api/*`、`/docs/*`、`/.well-known/*` 与 `/openapi.json` 继续返回 `404`，不回落到前端页面。
+- `/assets/*` 直接映射 `/var/www/web/assets/*`，缺失时返回 `404`，命中时返回长期不可变缓存（`max-age=31536000, immutable`）。
+- 其余路径由 `location /` 通过 `try_files $uri $uri/ /index.html` 回落到 `index.html`（`Cache-Control: no-cache`、`X-Content-Type-Options: nosniff`），支持前端 SPA 路由。
+
+### 占位页与构建更新步骤
+
+1. **默认占位页（#174 合入前）**：`deploy/compose.tls.yaml` 将 `${WEB_DIST_DIR:-./web-placeholder}` 只读挂载到 `/var/www/web`。未设置 `WEB_DIST_DIR` 时直接展示仓库内的 [index.html](../deploy/web-placeholder/index.html) 占位页。
+2. **首次启用挂载（Compose 变更）**：因 `deploy/compose.tls.yaml` 新增了只读卷挂载，按第 8 节规则，`auto_deploy.py` 不会自动应用 Compose 改动；合入后需在负责人授权的人工变更窗口检出目标提交，执行 `python3 deploy/tls.py activate` 预检并重建 nginx，验收公网 HTTPS `/`、`/health`、`/docs` 与 `/api/v1/auth/password` 后重新登记生产版本。
+3. **构建并部署 Web 产物（#174 合入后）**：
+   - 在 `web/` 目录完成前端构建，生成静态产物目录 `web/dist/`（`.gitignore` 已忽略 `dist/`，不提交构建产物）。
+   - 推荐在仓库外维护只读发布目录（例如 `$HOME/.local/state/repflow/web`），避免 `git checkout --detach` 覆盖或清理构建文件；也可在 `$HOME/.config/repflow/tls.env` 中设置 `WEB_DIST_DIR` 指向 `web/dist` 的绝对路径。
+
+   ```sh
+   # 示例：先同步到独立目录（确保目录 0755、文件 0644 供 rootless nginx 读取）
+   install -d -m 755 "$HOME/.local/state/repflow/web"
+   rsync -a --delete web/dist/ "$HOME/.local/state/repflow/web/"
+   # 首次切换目录时在 ~/.config/repflow/tls.env 中设置：
+   # WEB_DIST_DIR=/绝对路径/.local/state/repflow/web
+   set -a
+   . "$HOME/.config/repflow/tls.env"
+   set +a
+   python3 deploy/tls.py activate
+   ```
+
+   - 目录挂载生效后，后续仅替换该目录内的 `web/dist` 文件即可立即生效，无需重启数据库或后端 API。
+4. **回退**：将上一版静态产物同步回 `WEB_DIST_DIR`，或从 `tls.env` 移除 `WEB_DIST_DIR` 并执行 `python3 deploy/tls.py activate` 退回默认占位页。切勿在文档、PR 或日志中写入服务器公网 IP 或私有配置内容。
