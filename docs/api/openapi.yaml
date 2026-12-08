@@ -39,7 +39,7 @@ info:
     手机无需暂存结束消息等待缺失组；此顺序指手表确认保存的组，不包含手机后来手动增加的组。
     手机持久化后才 ack；重复组、重复结束或已删除记录的旧补发只确认处理，不覆盖编辑或恢复删除。
     去重、删除和结束交接标记独立于可编辑记录；已有训练沿用原账号，首次接收绑定当时登录账号。
-    手机映射时添加 record_kind=actual 与本地 revision；手表固定 weight_grams=null，手机可补填。
+    手机映射时添加 record_kind=actual 与本地 revision；weight_grams 沿用手表记录的整数克或 null，手机可修改。
     组级时间 set_started_at、set_ended_at 只保存在手机本地，不上传；组顺序通过 sets 数组表达，
     手表新组按 set_index 确定相对顺序，旧补发不改变手机已编辑的顺序；HTTP 不另传 set_index。
     exercise_id 来自双端共享字典；具体支持名单由客户端与算法确认，示例不冻结名单。

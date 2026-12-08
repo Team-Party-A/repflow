@@ -105,7 +105,7 @@ struct NutritionDayView: View {
             } label: {
                 Label("记一餐", systemImage: "fork.knife").font(.body.weight(.semibold))
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(PrimaryButtonStyle())
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading).card()
         .task(id: generation) {

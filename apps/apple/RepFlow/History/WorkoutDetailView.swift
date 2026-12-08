@@ -83,6 +83,8 @@ struct WorkoutDetailView: View {
                 }
                 WorkoutHeartSection(workout: workout)
                 Button("另存为模板") { savingTemplate = true }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .opacity(workout.sets.isEmpty ? 0.35 : 1)
                     .disabled(workout.sets.isEmpty)
                     .sheet(isPresented: $savingTemplate) {
                         let rows = workout.orderedSets.map {

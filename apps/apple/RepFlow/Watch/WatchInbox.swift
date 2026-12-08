@@ -199,7 +199,7 @@ final class WatchInbox: ObservableObject {
         let set = WorkoutSet(
             setID: setID, position: 0, exerciseID: message.exerciseID,
             finalRepCount: message.finalRepCount, estimatedRepCount: message.estimatedRepCount,
-            recordSource: .automatic)
+            recordSource: .automatic, weightGrams: message.weightGrams)
         set.setStartedAt = message.setStartedAt
         set.setEndedAt = message.setEndedAt
         set.watchSetIndex = message.setIndex
@@ -336,6 +336,7 @@ struct SetSaved {
     let setEndedAt: Date
     let setIndex: Int
     let exerciseID: String
+    let weightGrams: Int?
     let finalRepCount: Int
     let estimatedRepCount: Int
     let repMetricsData: Data?
@@ -356,10 +357,9 @@ struct SetSaved {
         guard try fields.string("record_source") == "automatic" else {
             throw WatchMessageError.invalid("record_source 不是 automatic")
         }
-        // v1 手表不填重量，必须显式为 null
-        guard fields.raw["weight_grams"] is NSNull else {
-            throw WatchMessageError.invalid("weight_grams 不是 null")
-        }
+        weightGrams =
+            fields.raw["weight_grams"] is NSNull
+            ? nil : try fields.int("weight_grams", in: 0...SetInput.maxWeightGrams)
         guard exerciseID.wholeMatch(of: /[a-z][a-z0-9_]{0,63}/) != nil else {
             throw WatchMessageError.invalid("exercise_id 格式不对：\(exerciseID)")
         }
