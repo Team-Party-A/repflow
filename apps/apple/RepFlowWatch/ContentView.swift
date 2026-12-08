@@ -7,6 +7,8 @@ struct ContentView: View {
     @StateObject private var health = WorkoutHealth()
     @StateObject private var sampling = CurlSampling()
     @State private var exerciseID = ""
+    @State private var weightText = ""
+    @State private var weightError: String?
     @State private var confirmDiscard = false
     @State private var confirmEnd = false
 
@@ -78,6 +80,14 @@ struct ContentView: View {
         }
     }
 
+    private func weightLabel(_ load: ExerciseLoad) -> String {
+        switch load {
+        case .perDumbbell: "单只哑铃重量（kg）"
+        case .barbellTotal: "含杠总重（kg）"
+        case .addedToBodyweight: "额外负重（kg）"
+        }
+    }
+
     @ViewBuilder private var phaseContent: some View {
         switch training.phase {
         case .choose, .rest:
@@ -96,14 +106,38 @@ struct ContentView: View {
                     Text(ExerciseCatalog.exercise(id: exerciseID)?.displayName ?? "请选择动作")
                 }
             }
+            if let exercise = ExerciseCatalog.exercise(id: exerciseID) {
+                VStack(alignment: .leading) {
+                    Text(weightLabel(exercise.load)).font(.footnote)
+                    TextField("重量（可不填）", text: $weightText)
+                    if let weightError {
+                        Text(weightError).font(.footnote).foregroundStyle(Color("red"))
+                    }
+                }
+                .onChange(of: weightText) { _, _ in weightError = nil }
+                .onChange(of: exerciseID) { _, _ in
+                    weightText = ""
+                    weightError = nil
+                }
+            }
             action(
                 "开始第 \((training.current?.sets.count ?? 0) + 1) 组", icon: "play.fill",
                 primary: true, enabled: ExerciseCatalog.exercise(id: exerciseID) != nil
             ) {
                 guard training.current?.candidate == nil else { return }
                 let automatic = exerciseID == "dumbbell_curl"
-                training.startSet(exerciseID: exerciseID, automaticCurl: automatic)
+                let grams: Int?
+                do throws(SetInput.ValidationError) {
+                    grams = try SetInput.weightGrams(from: weightText)
+                } catch {
+                    weightError = error.message
+                    return
+                }
+                training.startSet(
+                    exerciseID: exerciseID, automaticCurl: automatic, weightGrams: grams)
                 if let workout = training.current, workout.candidate != nil {
+                    weightText = ""
+                    weightError = nil
                     health.start(workout)
                 }
                 if automatic, let candidate = training.current?.candidate,
@@ -329,6 +363,9 @@ private struct WorkoutSummary: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("第 \(index + 1) 组 · \(exerciseName(set.exerciseID))")
                     Text("\(set.reps) 次").font(.headline)
+                    if let grams = set.weightGrams {
+                        Text("\(SetInput.weightText(grams: grams)) kg")
+                    }
                     Text(set.message?.delivery.label ?? "手动").font(.footnote)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                     .padding(8).background(Color("surface"), in: RoundedRectangle(cornerRadius: 12))

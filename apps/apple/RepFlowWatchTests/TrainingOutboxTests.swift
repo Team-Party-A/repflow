@@ -95,6 +95,20 @@ final class TrainingOutboxTests: XCTestCase {
         XCTAssertEqual(sent.count, 1)
     }
 
+    func testEnteredWeightSurvivesRestartAndReachesOutbox() throws {
+        let model = ManualTraining(fileURL: file)
+        model.startSet(
+            exerciseID: "dumbbell_curl", automaticCurl: true, weightGrams: 5000, at: start)
+        let restored = ManualTraining(fileURL: file)
+        let candidate = try XCTUnwrap(restored.current?.candidate)
+        restored.freezeCurl(setID: candidate.id, estimate: 3, at: start.addingTimeInterval(10))
+        restored.saveSet()
+        let payload = try XCTUnwrap(
+            ManualTraining(fileURL: file).current?.readyMessages.first?.payload)
+        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: payload) as? [String: Any])
+        XCTAssertEqual(fields["weight_grams"] as? Int, 5000)
+    }
+
     func testContractExampleOfflineRestartRetryAndAck() throws {
         let training = try prepare()
         training.saveSet(estimatedRepCount: 9)

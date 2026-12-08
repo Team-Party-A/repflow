@@ -334,14 +334,16 @@ final class WatchInboxTests: XCTestCase {
 
     /// 联调清单：手机编辑 10→12、补重量后重发旧组
     func testResentSetDoesNotOverwritePhoneEdit() throws {
-        inbox.receive(setSaved())
+        let weighted = setSaved { $0["weight_grams"] = 5000 }
+        inbox.receive(weighted)
         let workout = try XCTUnwrap(try workouts(of: userA).first)
         let set = try XCTUnwrap(workout.sets.first)
+        XCTAssertEqual(set.weightGrams, 5000)
         try WorkoutStore(context: context, userID: userA).updateSet(
             set, in: workout,
             to: DraftSet(exerciseID: "dumbbell_curl", reps: 12, weightGrams: 8000))
 
-        inbox.receive(setSaved())
+        inbox.receive(weighted)
 
         XCTAssertEqual(set.finalRepCount, 12)
         XCTAssertEqual(set.weightGrams, 8000)
@@ -433,7 +435,10 @@ final class WatchInboxTests: XCTestCase {
             setSaved { $0["final_rep_count"] = 0 },
             setSaved { $0["final_rep_count"] = 10.5 },
             setSaved { $0["final_rep_count"] = "10" },
-            setSaved { $0["weight_grams"] = 5000 },
+            setSaved { $0["weight_grams"] = -1 },
+            setSaved { $0["weight_grams"] = 1_000_001 },
+            setSaved { $0["weight_grams"] = true },
+            setSaved { $0["weight_grams"] = 0.5 },
             setSaved { $0.removeValue(forKey: "weight_grams") },
             setSaved { $0["set_id"] = "AAAAAAAA-2222-4222-8222-222222222222" },
             setSaved { $0["time_zone"] = "Mars/Base" },

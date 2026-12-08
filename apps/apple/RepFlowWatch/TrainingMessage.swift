@@ -51,7 +51,8 @@ struct TrainingMessage: Codable {
             "set_started_at": timestamp(set.startedAt), "set_ended_at": timestamp(end),
             "set_index": workout.sets.count + 1, "exercise_id": set.exerciseID,
             "final_rep_count": set.reps, "estimated_rep_count": estimate,
-            "record_source": "automatic", "weight_grams": NSNull(),
+            "record_source": "automatic",
+            "weight_grams": set.weightGrams.map { NSNumber(value: $0) } as Any? ?? NSNull(),
         ]
         if let metrics = set.repMetrics, !metrics.isEmpty {
             fields["rep_metrics"] = metrics.map { metric -> [String: Any] in
