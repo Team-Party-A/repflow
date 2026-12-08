@@ -323,7 +323,8 @@ struct PasswordInputField<Field: Hashable>: View {
                         SecureField(placeholder, text: $text)
                     }
                 }
-                .textContentType(isNewPassword ? .newPassword : .password)
+                // 无关联域名时双框 .newPassword 会触发 iOS 强密码黄色覆盖锁，改用 .oneTimeCode
+                .textContentType(isNewPassword ? .oneTimeCode : .password)
                 .focused(focused, equals: field)
                 .submitLabel(submitLabel)
                 .onSubmit(onSubmit)
