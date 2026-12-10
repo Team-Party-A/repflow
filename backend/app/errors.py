@@ -74,6 +74,11 @@ def install_error_handlers(application: FastAPI) -> None:
             "estimated_rep_count",
             "record_source",
             "weight_grams",
+            "name",
+            "targets",
+            "reps",
+            "updated_at",
+            "deleted_at",
         }
         fields = []
         for item in error.errors():

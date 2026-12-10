@@ -31,6 +31,8 @@ async def test_api_docs_has_same_origin_assets_and_disables_try_it_out(docs_clie
     assert "supportedSubmitMethods: []" in settings.text
     assert "validatorUrl: null" in settings.text
     assert "queryConfigEnabled: false" in settings.text
+    assert 'options.url = "/docs/templates.yaml"' in settings.text
+    assert "/docs/templates.yaml" in page.text
 
 
 @pytest.mark.asyncio
@@ -41,6 +43,7 @@ async def test_docs_routes_accept_only_reads_and_known_paths(docs_client):
         "/docs/init.js",
         "/docs/openapi.yaml",
         "/docs/nutrition.yaml",
+        "/docs/templates.yaml",
     ):
         head = await client.head(path)
         assert head.status_code == 200

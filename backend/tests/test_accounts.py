@@ -303,6 +303,7 @@ def test_real_migrations_match_models_and_round_trip(account_database):
             "nutrition_meals",
             "nutrition_meal_items",
             "nutrition_analyses",
+            "training_templates",
             "alembic_version",
         }
         assert (
@@ -325,6 +326,7 @@ def test_real_migrations_match_models_and_round_trip(account_database):
             "nutrition_meals",
             "nutrition_meal_items",
             "nutrition_analyses",
+            "training_templates",
             "alembic_version",
         }
 
