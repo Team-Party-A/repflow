@@ -6,6 +6,7 @@ struct TemplateEditor: View {
     var original: TrainingTemplate?
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var templateSync: TemplateSync
     @State private var name: String
     @State private var rows: [TemplateRow]
     @State private var error: String?
@@ -83,6 +84,7 @@ struct TemplateEditor: View {
             }
             template = original
             template.name = trimmed
+            template.updatedAt = TemplateTime.now()
         } else {
             template = TrainingTemplate(userID: userID, name: trimmed)
             context.insert(template)
@@ -90,6 +92,7 @@ struct TemplateEditor: View {
         template.replaceTargets(with: targets, in: context)
         do {
             try context.save()
+            templateSync.sync(userID: userID)
             dismiss()
         } catch {
             context.rollback()
