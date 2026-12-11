@@ -2,7 +2,12 @@ import Combine
 import CoreMotion
 
 /// 计次只依赖运动样本；训练级健康授权独立处理。
-final class CurlSampling: NSObject, ObservableObject {
+final class RepSampling: NSObject, ObservableObject {
+    enum Mode: String {
+        case curl = "dumbbell_curl"
+        case shoulderPress = "dumbbell_shoulder_press"
+    }
+
     enum Phase: Equatable {
         case idle, preparing, counting
         case stopped(Date)
@@ -13,14 +18,17 @@ final class CurlSampling: NSObject, ObservableObject {
     @Published private(set) var count = 0
     private(set) var hasSample = false
     private(set) var setID: UUID?
-    private var counter = CurlRepCounter()
-    var metrics: [RepMetric] { counter.metrics }
+    private var mode = Mode.curl
+    private var curl = CurlRepCounter()
+    private var shoulderPress = ShoulderPressRepCounter()
+    var metrics: [RepMetric] { mode == .curl ? curl.metrics : [] }
+    private var gapCount: Int { mode == .curl ? curl.gapCount : shoulderPress.gapCount }
     private let motion = CMMotionManager()
     private var watchdog: Timer?
     private var lastSampleAt: TimeInterval = 0
 
-    func start(_ id: UUID) {
-        reset(for: id)
+    func start(_ id: UUID, mode: Mode) {
+        reset(for: id, mode: mode)
         guard motion.isDeviceMotionAvailable else {
             interrupt("当前设备无法读取运动样本，请在 Apple Watch 上重新开组。")
             return
@@ -29,9 +37,11 @@ final class CurlSampling: NSObject, ObservableObject {
         monitorSamples()
     }
 
-    func reset(for id: UUID) {
+    func reset(for id: UUID, mode: Mode = .curl) {
         cancel()
-        counter.reset()
+        self.mode = mode
+        curl.reset()
+        shoulderPress = ShoulderPressRepCounter()
         setID = id
         count = 0
         hasSample = false
@@ -72,29 +82,33 @@ final class CurlSampling: NSObject, ObservableObject {
 
     func append(_ sample: CurlRepCounter.Sample, for id: UUID) {
         guard setID == id, phase == .preparing || phase == .counting else { return }
-        let previousGaps = counter.gapCount
-        counter.append(sample)
-        if counter.gapCount != previousGaps {
+        let previousGaps = gapCount
+        switch mode {
+        case .curl: curl.append(sample)
+        case .shoulderPress: shoulderPress.append(sample)
+        }
+        if gapCount != previousGaps {
             interrupt("运动样本出现间断，本组已停止计次。")
             return
         }
         hasSample = true
         lastSampleAt = ProcessInfo.processInfo.systemUptime
         if phase != .counting { phase = .counting }
-        if count != counter.count { count = counter.count }
+        let newCount = mode == .curl ? curl.count : shoulderPress.count
+        if count != newCount { count = newCount }
     }
 
     func stop() {
         guard phase == .counting else { return }
         phase = .stopped(Date())
-        count = counter.finish()
+        count = mode == .curl ? curl.finish() : shoulderPress.finish()
         stopSensors()
     }
 
     func interrupt(_ reason: String) {
         guard phase == .preparing || phase == .counting else { return }
         phase = .interrupted(reason, Date())
-        count = counter.finish()
+        count = mode == .curl ? curl.finish() : shoulderPress.finish()
         stopSensors()
     }
 

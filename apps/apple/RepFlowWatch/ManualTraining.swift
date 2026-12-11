@@ -9,6 +9,7 @@ struct ManualTrainingSet: Codable, Identifiable {
     let startedAt: Date
     var endedAt: Date?
     var message: TrainingMessage?
+    // Keep the persisted key for records created before automatic shoulder press support.
     var automaticCurl: Bool?
     var frozenEstimate: Int?
     var interruption: String?
@@ -132,7 +133,9 @@ final class ManualTraining: ObservableObject {
         guard weightGrams.map({ (0...SetInput.maxWeightGrams).contains($0) }) ?? true else {
             return
         }
-        guard automaticCurl != true || exerciseID == "dumbbell_curl" else { return }
+        guard automaticCurl != true || RepSampling.Mode(rawValue: exerciseID) != nil else {
+            return
+        }
         if let automaticCurl, let first = current?.sets.first,
             (first.message != nil) != automaticCurl
         {
@@ -165,7 +168,7 @@ final class ManualTraining: ObservableObject {
         updateCurrent { $0.candidate?.endedAt = date }
     }
 
-    func freezeCurl(
+    func freezeAutomaticCount(
         setID: UUID, estimate: Int, at end: Date, interruption: String? = nil,
         metrics: [RepMetric] = []
     ) {

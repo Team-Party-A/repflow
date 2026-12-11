@@ -5,7 +5,7 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var transfer: RecordingTransfer
     @StateObject private var health = WorkoutHealth()
-    @StateObject private var sampling = CurlSampling()
+    @StateObject private var sampling = RepSampling()
     @State private var exerciseID = ""
     @State private var weightText = ""
     @State private var weightError: String?
@@ -125,7 +125,7 @@ struct ContentView: View {
                 primary: true, enabled: ExerciseCatalog.exercise(id: exerciseID) != nil
             ) {
                 guard training.current?.candidate == nil else { return }
-                let automatic = exerciseID == "dumbbell_curl"
+                let mode = RepSampling.Mode(rawValue: exerciseID)
                 let grams: Int?
                 do throws(SetInput.ValidationError) {
                     grams = try SetInput.weightGrams(from: weightText)
@@ -134,19 +134,19 @@ struct ContentView: View {
                     return
                 }
                 training.startSet(
-                    exerciseID: exerciseID, automaticCurl: automatic, weightGrams: grams)
+                    exerciseID: exerciseID, automaticCurl: mode != nil, weightGrams: grams)
                 if let workout = training.current, workout.candidate != nil {
                     weightText = ""
                     weightError = nil
                     health.start(workout)
                 }
-                if automatic, let candidate = training.current?.candidate,
+                if let mode, let candidate = training.current?.candidate,
                     candidate.automaticCurl == true
                 {
-                    sampling.start(candidate.id)
+                    sampling.start(candidate.id, mode: mode)
                 }
             }
-            if exerciseID == "dumbbell_curl" {
+            if RepSampling.Mode(rawValue: exerciseID) != nil {
                 Label("自动计次 · 核对保存后同步到手机", systemImage: "applewatch")
                     .font(.footnote)
             } else if !exerciseID.isEmpty {
@@ -181,7 +181,7 @@ struct ContentView: View {
                     }.font(.footnote).monospacedDigit()
                 }
                 if candidate.automaticCurl == true {
-                    curlControls(candidate)
+                    automaticControls(candidate)
                 } else {
                     Text("第 \((training.current?.sets.count ?? 0) + 1) 组 · 手动训练").font(.footnote)
                     Text("0 次").font(.system(size: 64, weight: .heavy)).fontWidth(.compressed)
@@ -249,7 +249,7 @@ struct ContentView: View {
         }
     }
 
-    @ViewBuilder private func curlControls(_ candidate: ManualTrainingSet) -> some View {
+    @ViewBuilder private func automaticControls(_ candidate: ManualTrainingSet) -> some View {
         if sampling.setID != candidate.id {
             Text("采样会话已中断，请放弃本组后重新开始。")
             Button("放弃本组", role: .destructive) { confirmDiscard = true }
@@ -265,14 +265,14 @@ struct ContentView: View {
                 action("结束本组", icon: "stop.fill") {
                     sampling.stop()
                     if case .stopped(let end) = sampling.phase {
-                        training.freezeCurl(
+                        training.freezeAutomaticCount(
                             setID: candidate.id, estimate: sampling.count, at: end,
                             metrics: sampling.metrics)
                     }
                 }
             case .stopped(let end):
                 Button("重试进入核对") {
-                    training.freezeCurl(
+                    training.freezeAutomaticCount(
                         setID: candidate.id, estimate: sampling.count, at: end,
                         metrics: sampling.metrics)
                 }
@@ -282,7 +282,7 @@ struct ContentView: View {
                 if sampling.hasSample {
                     Text("中断前估计 \(sampling.count) 次")
                     action("核对已记录次数", icon: "pencil") {
-                        training.freezeCurl(
+                        training.freezeAutomaticCount(
                             setID: candidate.id, estimate: sampling.count, at: end,
                             interruption: reason, metrics: sampling.metrics)
                     }
