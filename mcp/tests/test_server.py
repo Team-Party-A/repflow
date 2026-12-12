@@ -55,9 +55,13 @@ def test_missing_env_returns_chinese_error_instead_of_crashing(monkeypatch):
 
 def test_list_exercises():
     result = server.list_exercises()
-    assert len(result["exercises"]) == 22
+    assert len(result["exercises"]) == 34
     bench = next(e for e in result["exercises"] if e["exercise_id"] == "bench_press")
     assert bench["name"] == "卧推" and bench["primary_muscles"] == ["chest"]
+    pulldown = next(
+        e for e in result["exercises"] if e["exercise_id"] == "lat_pulldown"
+    )
+    assert pulldown["weight_kg_means"] == "器械或拉索上标记的配重"
 
 
 # ---- 训练 ----

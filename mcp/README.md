@@ -15,7 +15,7 @@
 | `workout_stats(start_date, end_date, group_by)` | 训练次数、组数、次数、总重量；`group_by` 为 `none` / `exercise` / `muscle` |
 | `exercise_history(exercise_id, limit=20)` | 某动作最近若干次训练里的每组记录 |
 | `personal_records(exercise_id=None)` | 每个动作的最大重量、单组最多次数、单组最大容量 |
-| `list_exercises()` | 22 个动作的 id、中文名、肌群、重量口径 |
+| `list_exercises()` | 34 个动作的 id、中文名、肌群、重量口径 |
 | `list_meals(start_date, end_date)` | 逐天的餐次、食物、克数、营养合计和每日合计（区间最多 31 天） |
 | `list_templates()` / `get_template(template_id)` | 读取训练模板 |
 | `create_template(name, targets)` | 新建模板；`targets` 每项含 `exercise_id`、`sets`、`reps`、可选 `weight_kg` |
