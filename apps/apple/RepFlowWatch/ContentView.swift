@@ -7,6 +7,7 @@ struct ContentView: View {
     @StateObject private var health = WorkoutHealth()
     @StateObject private var sampling = RepSampling()
     @State private var exerciseID = ""
+    @State private var trialCounting = false
     @State private var weightText = ""
     @State private var weightError: String?
     @State private var confirmDiscard = false
@@ -106,6 +107,9 @@ struct ContentView: View {
                     Text(ExerciseCatalog.exercise(id: exerciseID)?.displayName ?? "请选择动作")
                 }
             }
+            if selectedCounter?.isTrial == true, training.current?.sets.isEmpty != false {
+                Toggle("试用自动计次", isOn: $trialCounting).font(.footnote)
+            }
             if let exercise = ExerciseCatalog.exercise(id: exerciseID) {
                 VStack(alignment: .leading) {
                     Text(weightLabel(exercise.load)).font(.footnote)
@@ -118,6 +122,7 @@ struct ContentView: View {
                 .onChange(of: exerciseID) { _, _ in
                     weightText = ""
                     weightError = nil
+                    trialCounting = false
                 }
             }
             action(
@@ -125,7 +130,9 @@ struct ContentView: View {
                 primary: true, enabled: ExerciseCatalog.exercise(id: exerciseID) != nil
             ) {
                 guard training.current?.candidate == nil else { return }
-                let mode = RepSampling.Mode(rawValue: exerciseID)
+                let mode = selectedCounter.flatMap {
+                    $0.isTrial && !isTrialCountingEnabled ? nil : $0
+                }
                 let grams: Int?
                 do throws(SetInput.ValidationError) {
                     grams = try SetInput.weightGrams(from: weightText)
@@ -146,7 +153,10 @@ struct ContentView: View {
                     sampling.start(candidate.id, mode: mode)
                 }
             }
-            if RepSampling.Mode(rawValue: exerciseID) != nil {
+            if selectedCounter?.isTrial == true, isTrialCountingEnabled {
+                Label("试用估计 · 请核对后保存", systemImage: "applewatch")
+                    .font(.footnote)
+            } else if selectedCounter?.isTrial == false {
                 Label("自动计次 · 核对保存后同步到手机", systemImage: "applewatch")
                     .font(.footnote)
             } else if !exerciseID.isEmpty {
@@ -186,7 +196,7 @@ struct ContentView: View {
                     Text("第 \((training.current?.sets.count ?? 0) + 1) 组 · 手动训练").font(.footnote)
                     Text("0 次").font(.system(size: 64, weight: .heavy)).fontWidth(.compressed)
                         .accessibilityLabel("未录入次数")
-                    Text("未接入自动计次\n结束本组后手动填写次数")
+                    Text("结束本组后手动填写次数")
                         .font(.footnote).foregroundStyle(Color("text2"))
                     HStack {
                         Text("已用时间")
@@ -303,8 +313,17 @@ struct ContentView: View {
         }
     }
 
+    private var selectedCounter: AutomaticRepExercise? {
+        ExerciseCatalog.exercise(id: exerciseID)?.automaticCounter
+    }
+
+    private var isTrialCountingEnabled: Bool {
+        if let first = training.current?.sets.first { return first.message != nil }
+        return trialCounting
+    }
+
     private var localNotice: some View {
-        Label("手动记录 · 未接入自动计次\n仅保存在手表，不发送到手机", systemImage: "applewatch")
+        Label("手动记录 · 仅保存在手表", systemImage: "applewatch")
             .font(.footnote).foregroundStyle(Color("text2"))
     }
 

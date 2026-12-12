@@ -3,10 +3,7 @@ import CoreMotion
 
 /// 计次只依赖运动样本；训练级健康授权独立处理。
 final class RepSampling: NSObject, ObservableObject {
-    enum Mode: String {
-        case curl = "dumbbell_curl"
-        case shoulderPress = "dumbbell_shoulder_press"
-    }
+    typealias Mode = AutomaticRepExercise
 
     enum Phase: Equatable {
         case idle, preparing, counting
@@ -21,8 +18,11 @@ final class RepSampling: NSObject, ObservableObject {
     private var mode = Mode.curl
     private var curl = CurlRepCounter()
     private var shoulderPress = ShoulderPressRepCounter()
+    private var motionPulse: MotionPulseRepCounter?
     var metrics: [RepMetric] { mode == .curl ? curl.metrics : [] }
-    private var gapCount: Int { mode == .curl ? curl.gapCount : shoulderPress.gapCount }
+    private var gapCount: Int {
+        motionPulse?.gapCount ?? (mode == .curl ? curl.gapCount : shoulderPress.gapCount)
+    }
     private let motion = CMMotionManager()
     private var watchdog: Timer?
     private var lastSampleAt: TimeInterval = 0
@@ -42,6 +42,7 @@ final class RepSampling: NSObject, ObservableObject {
         self.mode = mode
         curl.reset()
         shoulderPress = ShoulderPressRepCounter()
+        motionPulse = mode.pulseProfile.map { MotionPulseRepCounter(profile: $0) }
         setID = id
         count = 0
         hasSample = false
@@ -86,6 +87,7 @@ final class RepSampling: NSObject, ObservableObject {
         switch mode {
         case .curl: curl.append(sample)
         case .shoulderPress: shoulderPress.append(sample)
+        default: motionPulse?.append(sample)
         }
         if gapCount != previousGaps {
             interrupt("运动样本出现间断，本组已停止计次。")
@@ -94,21 +96,21 @@ final class RepSampling: NSObject, ObservableObject {
         hasSample = true
         lastSampleAt = ProcessInfo.processInfo.systemUptime
         if phase != .counting { phase = .counting }
-        let newCount = mode == .curl ? curl.count : shoulderPress.count
+        let newCount = motionPulse?.count ?? (mode == .curl ? curl.count : shoulderPress.count)
         if count != newCount { count = newCount }
     }
 
     func stop() {
         guard phase == .counting else { return }
         phase = .stopped(Date())
-        count = mode == .curl ? curl.finish() : shoulderPress.finish()
+        count = motionPulse?.finish() ?? (mode == .curl ? curl.finish() : shoulderPress.finish())
         stopSensors()
     }
 
     func interrupt(_ reason: String) {
         guard phase == .preparing || phase == .counting else { return }
         phase = .interrupted(reason, Date())
-        count = mode == .curl ? curl.finish() : shoulderPress.finish()
+        count = motionPulse?.finish() ?? (mode == .curl ? curl.finish() : shoulderPress.finish())
         stopSensors()
     }
 
