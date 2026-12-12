@@ -101,7 +101,8 @@ final class TrainingOutboxTests: XCTestCase {
             exerciseID: "dumbbell_curl", automaticCurl: true, weightGrams: 5000, at: start)
         let restored = ManualTraining(fileURL: file)
         let candidate = try XCTUnwrap(restored.current?.candidate)
-        restored.freezeCurl(setID: candidate.id, estimate: 3, at: start.addingTimeInterval(10))
+        restored.freezeAutomaticCount(
+            setID: candidate.id, estimate: 3, at: start.addingTimeInterval(10))
         restored.saveSet()
         let payload = try XCTUnwrap(
             ManualTraining(fileURL: file).current?.readyMessages.first?.payload)

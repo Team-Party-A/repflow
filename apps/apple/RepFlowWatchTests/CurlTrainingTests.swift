@@ -9,7 +9,7 @@ final class CurlTrainingTests: XCTestCase {
         let training = ManualTraining(fileURL: file)
         training.startSet(exerciseID: "dumbbell_curl", automaticCurl: true)
         let id = try XCTUnwrap(training.current?.candidate?.id)
-        let sampling = CurlSampling()
+        let sampling = RepSampling()
         sampling.reset(for: id)
         var tick = 0
         for (rate, frames) in [(0.0, 15), (2.0, 30), (-2.0, 30), (0, 15)] {
@@ -24,7 +24,7 @@ final class CurlTrainingTests: XCTestCase {
         XCTAssertEqual(sampling.count, 1)
         sampling.stop()
         guard case .stopped(let end) = sampling.phase else { return XCTFail("应冻结估计") }
-        training.freezeCurl(
+        training.freezeAutomaticCount(
             setID: id, estimate: sampling.count, at: end, metrics: sampling.metrics)
         training.adjustReps(by: -1)
         training.saveSet()
@@ -55,7 +55,7 @@ final class CurlTrainingTests: XCTestCase {
     }
 
     func testUnavailableAndInterruptedSamplesAreDistinctFromCountingZero() {
-        let sampling = CurlSampling()
+        let sampling = RepSampling()
         let id = UUID()
         sampling.reset(for: id)
         sampling.interrupt("无权限")
