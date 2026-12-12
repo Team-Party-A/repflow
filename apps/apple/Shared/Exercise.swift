@@ -22,11 +22,13 @@ enum ExerciseLoad: Sendable {
     case barbellTotal
     /// 自重之外的额外负重，徒手记 0
     case addedToBodyweight
+    /// 器械或拉索上标记的配重
+    case stackWeight
 }
 
 enum ExerciseCatalog {
     // 前 7 个是 v0.1 已发布的动作，id 和显示名不能改；新动作参考 Motra 动作库里健身房常用的
-    // 自由重量和自重动作。绳索和固定器械的配重不符合三种重量口径，暂不收录。
+    // 自由重量、自重动作和常见器械训练。
     static let all: [Exercise] = [
         Exercise(
             id: "dumbbell_curl", displayName: "哑铃弯举", load: .perDumbbell,
@@ -97,6 +99,42 @@ enum ExerciseCatalog {
         Exercise(
             id: "ab_rollout", displayName: "腹轮滚出",
             load: .addedToBodyweight, primaryMuscles: [.core], secondaryMuscles: [.shoulders]),
+        Exercise(
+            id: "dumbbell_reverse_fly", displayName: "俯身哑铃飞鸟", load: .perDumbbell,
+            primaryMuscles: [.shoulders], secondaryMuscles: [.back]),
+        Exercise(
+            id: "dumbbell_y_raise", displayName: "哑铃 Y 字举", load: .perDumbbell,
+            primaryMuscles: [.shoulders], secondaryMuscles: [.back]),
+        Exercise(
+            id: "cable_face_pull", displayName: "绳索面拉", load: .stackWeight,
+            primaryMuscles: [.shoulders], secondaryMuscles: [.back, .arms]),
+        Exercise(
+            id: "machine_crunch", displayName: "器械卷腹", load: .stackWeight,
+            primaryMuscles: [.core], secondaryMuscles: []),
+        Exercise(
+            id: "lat_pulldown", displayName: "高位下拉", load: .stackWeight,
+            primaryMuscles: [.back], secondaryMuscles: [.arms]),
+        Exercise(
+            id: "reverse_lat_pulldown", displayName: "反手下拉", load: .stackWeight,
+            primaryMuscles: [.back], secondaryMuscles: [.arms]),
+        Exercise(
+            id: "seated_machine_row", displayName: "坐姿器械拉背", load: .stackWeight,
+            primaryMuscles: [.back], secondaryMuscles: [.arms, .shoulders]),
+        Exercise(
+            id: "seated_cable_row", displayName: "坐姿划船", load: .stackWeight,
+            primaryMuscles: [.back], secondaryMuscles: [.arms, .shoulders]),
+        Exercise(
+            id: "incline_barbell_bench_press", displayName: "上斜杠铃卧推", load: .barbellTotal,
+            primaryMuscles: [.chest], secondaryMuscles: [.shoulders, .arms]),
+        Exercise(
+            id: "pec_deck_fly", displayName: "坐姿夹胸", load: .stackWeight,
+            primaryMuscles: [.chest], secondaryMuscles: [.shoulders]),
+        Exercise(
+            id: "cable_triceps_pushdown", displayName: "三头下压", load: .stackWeight,
+            primaryMuscles: [.arms], secondaryMuscles: []),
+        Exercise(
+            id: "lying_leg_raise_crunch", displayName: "抬腿卷腹", load: .addedToBodyweight,
+            primaryMuscles: [.core], secondaryMuscles: []),
     ]
 
     /// 契约规定未知 `exercise_id` 不能猜名称：查不到返回 nil，由调用方保留记录并提示更新

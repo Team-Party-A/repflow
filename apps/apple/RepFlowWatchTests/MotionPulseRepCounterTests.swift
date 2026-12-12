@@ -5,7 +5,7 @@ import XCTest
 final class MotionPulseRepCounterTests: XCTestCase {
     func testEveryExposedTrialCanCountContinuousPulsesAndSaveCorrectedReps() throws {
         let trials = AutomaticRepExercise.allCases.filter(\.isTrial)
-        XCTAssertEqual(trials.count, 5)
+        XCTAssertEqual(trials.count, 19)
         for exercise in trials {
             let file = FileManager.default.temporaryDirectory.appendingPathComponent(
                 UUID().uuidString)
@@ -72,9 +72,9 @@ final class MotionPulseRepCounterTests: XCTestCase {
         let motion: SIMD3<Double>
         switch profile.signal {
         case .accelerationMagnitude: motion = .init(1 + 0.65 * profile.polarity, 0, 0)
-        case .forearmInclination: motion = .init(0, 0, 1)
+        case .forearmInclination, .relativeInclination: motion = .init(0, 0, 1)
         }
-        let cycle = Array(repeating: motion, count: 20) + Array(repeating: rest, count: 65)
+        let cycle = Array(repeating: motion, count: 32) + Array(repeating: rest, count: 66)
         return Array(repeating: rest, count: 25) + cycle + cycle + cycle
     }
 }
