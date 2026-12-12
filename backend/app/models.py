@@ -11,7 +11,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.dialects.postgresql import TIMESTAMP
+from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -113,3 +113,29 @@ class WorkoutSet(Base):
     estimated_rep_count: Mapped[int | None]
     record_source: Mapped[str | None] = mapped_column(Text)
     weight_grams: Mapped[int | None]
+
+
+class TrainingTemplate(Base):
+    __tablename__ = "training_templates"
+    __table_args__ = (
+        CheckConstraint(
+            "(is_deleted AND name IS NULL AND targets IS NULL) OR "
+            "(NOT is_deleted AND name IS NOT NULL AND targets IS NOT NULL)",
+            name="ck_training_templates_shape",
+        ),
+    )
+
+    template_id: Mapped[UUID] = mapped_column(primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.user_id"))
+    is_deleted: Mapped[bool]
+    name: Mapped[str | None] = mapped_column(Text)
+    # 默认会把 Python None 写成 JSON null，而 CHECK 要求删除标记为 SQL NULL。
+    targets: Mapped[list | None] = mapped_column(JSONB(none_as_null=True))
+    updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True, precision=6))
+
+
+Index(
+    "ix_training_templates_user",
+    TrainingTemplate.user_id,
+    postgresql_where=~TrainingTemplate.is_deleted,
+)

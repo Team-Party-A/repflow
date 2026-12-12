@@ -9,7 +9,10 @@ const options = {
   queryConfigEnabled: false,
   persistAuthorization: false,
 };
-if (new URLSearchParams(location.search).get("contract") === "nutrition") {
+const contract = new URLSearchParams(location.search).get("contract");
+if (contract === "nutrition") {
   options.url = "/docs/nutrition.yaml";
+} else if (contract === "templates") {
+  options.url = "/docs/templates.yaml";
 }
 SwaggerUIBundle(options);

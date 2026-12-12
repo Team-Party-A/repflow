@@ -1,0 +1,199 @@
+openapi: 3.1.0
+info:
+  title: RepFlow 训练模板
+  version: 0.1.0
+  description: |
+    #172 评审稿。训练模板按账号保存在后端，iPhone 与用户自己的 AI Agent（经 RepFlow MCP）共用这组接口。
+    鉴权、错误体、Cache-Control: no-store 与 openapi.yaml 相同；账号取自 Bearer 会话，请求不接受 user_id。
+    模板 ID 由客户端生成（UUIDv4），一经绑定账号不换归属；读写或删除他人模板一律返回 404，不披露是否存在。
+
+    【整体写入】PUT 以 template_id 为键整体替换名称和全部目标，不做字段级合并。
+    【最后写入为准】每次写入带客户端记录的修改时刻 updated_at（删除带 deleted_at）。后端只接受比已存版本更晚的写入：
+    - 更晚：原子替换，返回新内容；
+    - 相同或更早：不改动，返回后端已存的内容。客户端比较返回的 updated_at 与自己提交的值，即可知道本次写入是否被采用；
+      同一请求重复提交得到相同结果。
+    删除也是一次写入：后端保留删除标记及其时刻，早于该时刻的 PUT 返回 409 TEMPLATE_DELETED，不会让模板复活；
+    晚于删除时刻的 PUT 视为重新创建。列表和读取不返回已删除的模板。
+    比较以 UTC 时刻为准，精度到微秒；时刻来自客户端时钟，后端不改写。
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+paths:
+  /templates:
+    get:
+      operationId: listTemplates
+      summary: 列出本人全部未删除的模板
+      description: 按名称、再按 template_id 升序返回。数量很少，不分页。
+      responses:
+        '200':
+          description: 本人的模板；没有时 items 为空
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Template'}}
+        default: {$ref: '#/components/responses/Error'}
+  /templates/{template_id}:
+    parameters:
+      - {in: path, name: template_id, required: true, schema: {$ref: '#/components/schemas/ClientId'}}
+    get:
+      operationId: getTemplate
+      summary: 读取单个模板
+      responses:
+        '200': {$ref: '#/components/responses/Template'}
+        default:
+          description: 不存在、已删除或属于他人时为 404 NOT_FOUND
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+    put:
+      operationId: putTemplate
+      summary: 按 template_id 整体写入（不存在则新建）
+      description: |
+        201：新建。200：已存在，返回后端当前内容；返回的 updated_at 等于提交值说明本次已采用，否则说明后端已有更晚的版本。
+        exercise_id 不在动作白名单或数值越界时返回 422 VALIDATION_ERROR，fields[].path 指向出错字段，例如 /targets/0/exercise_id。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TemplateInput'}
+            example:
+              name: 推日
+              updated_at: '2026-12-10T08:30:00.123Z'
+              targets:
+                - {exercise_id: bench_press, sets: 4, reps: 8, weight_grams: 60000}
+                - {exercise_id: dumbbell_lateral_raise, sets: 3, reps: 12, weight_grams: null}
+      responses:
+        '201': {$ref: '#/components/responses/Template'}
+        '200': {$ref: '#/components/responses/Template'}
+        '409':
+          description: 后端已有不早于 updated_at 的删除标记（TEMPLATE_DELETED），模板保持删除
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: deleteTemplate
+      summary: 删除模板
+      description: |
+        deleted_at 晚于已存版本时记为删除；相同或更早时不改动。模板不存在时也记下删除标记，挡住之后到达的更早写入。
+        以上情况都返回 204，可重复调用；只有模板属于他人时返回 404。
+      parameters:
+        - {in: query, name: deleted_at, required: true, schema: {$ref: '#/components/schemas/UtcTime'}, description: 客户端记录的删除时刻}
+      responses:
+        '204': {description: 已处理}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, description: 与 openapi.yaml 相同的不透明 token}
+  schemas:
+    ClientId:
+      type: string
+      format: uuid
+      pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$'
+      description: UUIDv4，由客户端生成；服务端统一输出小写
+    UtcTime:
+      type: string
+      format: date-time
+      pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$'
+      description: RFC 3339 UTC 时间，以 Z 结尾，至多微秒精度
+    ExerciseId:
+      type: string
+      description: 稳定动作键，与训练上传共用后端白名单（backend/app/exercise_catalog.py）
+      enum:
+        - dumbbell_curl
+        - dumbbell_shoulder_press
+        - dumbbell_squat
+        - bench_press
+        - deadlift
+        - pull_up
+        - push_up
+        - dumbbell_bench_press
+        - dumbbell_fly
+        - barbell_row
+        - dumbbell_row
+        - barbell_overhead_press
+        - dumbbell_lateral_raise
+        - barbell_curl
+        - dumbbell_hammer_curl
+        - dumbbell_overhead_triceps_extension
+        - dips
+        - barbell_squat
+        - romanian_deadlift
+        - dumbbell_lunge
+        - hanging_leg_raise
+        - ab_rollout
+    Target:
+      type: object
+      additionalProperties: false
+      required: [exercise_id, sets, reps, weight_grams]
+      properties:
+        exercise_id: {$ref: '#/components/schemas/ExerciseId'}
+        sets: {type: integer, minimum: 1, maximum: 100, description: 计划组数}
+        reps: {type: integer, minimum: 1, maximum: 9999, description: 每组目标次数}
+        weight_grams: {type: [integer, 'null'], minimum: 0, maximum: 1000000, description: 每组目标重量，整数克（界面显示 kg）；null 为未填写，0 是明确填写零}
+    TemplateFields:
+      type: object
+      required: [name, targets, updated_at]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 100, pattern: '\S', description: 显示名称，按 Unicode 码点计长，不能全是空白；后端原样保存，不去空格}
+        targets: {type: array, minItems: 1, maxItems: 50, description: 有序，数组顺序就是训练时的动作顺序；同一动作可以出现多次, items: {$ref: '#/components/schemas/Target'}}
+        updated_at: {$ref: '#/components/schemas/UtcTime', description: 客户端记录的最后修改时刻，用于最后写入为准的比较}
+    TemplateInput:
+      allOf: [{$ref: '#/components/schemas/TemplateFields'}]
+      unevaluatedProperties: false
+    Template:
+      allOf:
+        - {$ref: '#/components/schemas/TemplateFields'}
+        - type: object
+          required: [template_id]
+          properties:
+            template_id: {$ref: '#/components/schemas/ClientId'}
+      unevaluatedProperties: false
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message, fields]
+          properties:
+            code:
+              type: string
+              enum: [INVALID_REQUEST, AUTH_REQUIRED, NOT_FOUND, VALIDATION_ERROR, TEMPLATE_DELETED, INTERNAL_ERROR, SERVICE_UNAVAILABLE]
+            message: {type: string, minLength: 1, description: 可读中文说明，不包含凭证或请求原文}
+            fields:
+              type: array
+              description: 无字段错误时为空；path 用 JSON Pointer
+              items:
+                type: object
+                additionalProperties: false
+                required: [path, message]
+                properties:
+                  path: {type: string}
+                  message: {type: string, minLength: 1}
+      example: {error: {code: VALIDATION_ERROR, message: 请求字段不合法, fields: [{path: /targets/0/exercise_id, message: 字段不符合接口要求}]}}
+  responses:
+    Template:
+      description: 模板当前内容
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Template'}
+          example:
+            template_id: 22222222-2222-4222-8222-222222222222
+            name: 推日
+            updated_at: '2026-12-10T08:30:00.123Z'
+            targets:
+              - {exercise_id: bench_press, sets: 4, reps: 8, weight_grams: 60000}
+              - {exercise_id: dumbbell_lateral_raise, sets: 3, reps: 12, weight_grams: null}
+    Error:
+      description: 契约错误体；401 AUTH_REQUIRED、404 NOT_FOUND、422 VALIDATION_ERROR、5xx 与 openapi.yaml 相同
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
