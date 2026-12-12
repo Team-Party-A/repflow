@@ -12,7 +12,8 @@ import tempfile
 import time
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
+from uuid import uuid4
 
 import nutrition_check
 from https_probe import STATUS_PATH, TLSCheckError, probe
@@ -153,10 +154,12 @@ def check():
                 "/health",
                 "/docs",
                 "/docs/openapi.yaml",
+                "/docs/templates.yaml",
                 STATUS_PATH,
                 "/api/v1/auth/login",
                 "/api/v1/auth/password",
                 "/api/v1/workouts",
+                "/api/v1/templates",
             ):
                 expect_route(f"http://127.0.0.1:{http_port}{path}", 404)
             tls_context = ssl.create_default_context(cafile=root / "ca.pem")
@@ -164,10 +167,13 @@ def check():
                 ("/api/v1/auth/login", 405),
                 ("/api/v1/auth/password", 405),
                 ("/api/v1/workouts", 401),
+                ("/api/v1/templates", 401),
+                ("/api/v1/templates/00000000-0000-4000-8000-000000000001", 401),
                 ("/api/v1/nutrition/foods", 401),
                 ("/api/v1/nutrition/meals/00000000-0000-4000-8000-000000000001", 401),
                 ("/api", 404),
                 ("/api/v1/nutrition/admin", 404),
+                ("/api/v1/templates/00000000-0000-4000-8000-000000000001/extra", 404),
                 ("/api/v1/unknown", 404),
                 ("/docs/missing", 404),
                 ("/openapi.json", 404),
@@ -233,6 +239,7 @@ def check():
                 ("/docs/swagger-ui.css", "text/css", b".swagger-ui"),
                 ("/docs/openapi.yaml", "application/yaml", None),
                 ("/docs/nutrition.yaml", "application/yaml", None),
+                ("/docs/templates.yaml", "application/yaml", None),
                 ("/docs/licenses.txt", "text/plain", b"Apache License"),
             ):
                 with urlopen(
@@ -250,6 +257,80 @@ def check():
                 "Nutrition HTTPS flow and pre-upgrade archive restore passed: sha256=%s",
                 backup_digest,
             )
+            # 此时数据库已升级至 head（0004_templates），验证模板读写删经 HTTPS 代理直通。
+            template_auth = Request(
+                f"{docs_url}/api/v1/auth/register",
+                method="POST",
+                headers={"Content-Type": "application/json"},
+                data=json.dumps(
+                    {
+                        "username": "template_demo",
+                        "password": "isolated-check-template",
+                    }
+                ).encode(),
+            )
+            with urlopen(template_auth, timeout=10, context=tls_context) as response:
+                template_headers = {
+                    "Authorization": "Bearer " + json.load(response)["access_token"],
+                    "Content-Type": "application/json",
+                }
+            template_id = str(uuid4())
+            template_url = f"{docs_url}/api/v1/templates/{template_id}"
+            template_payload = json.dumps(
+                {
+                    "name": "推日",
+                    "updated_at": "2026-12-12T12:00:00Z",
+                    "targets": [
+                        {
+                            "exercise_id": "bench_press",
+                            "sets": 4,
+                            "reps": 8,
+                            "weight_grams": 60000,
+                        }
+                    ],
+                }
+            ).encode()
+            with urlopen(
+                Request(
+                    template_url,
+                    method="PUT",
+                    headers=template_headers,
+                    data=template_payload,
+                ),
+                timeout=10,
+                context=tls_context,
+            ) as response:
+                assert response.status == 201, response.status
+                assert json.load(response)["template_id"] == template_id
+            with urlopen(
+                Request(f"{docs_url}/api/v1/templates", headers=template_headers),
+                timeout=10,
+                context=tls_context,
+            ) as response:
+                items = json.load(response)["items"]
+                assert [item["template_id"] for item in items] == [template_id]
+            with urlopen(
+                Request(template_url, headers=template_headers),
+                timeout=10,
+                context=tls_context,
+            ) as response:
+                assert json.load(response)["name"] == "推日"
+            with urlopen(
+                Request(
+                    f"{template_url}?deleted_at=2026-12-12T12:01:00Z",
+                    method="DELETE",
+                    headers=template_headers,
+                ),
+                timeout=10,
+                context=tls_context,
+            ) as response:
+                assert response.status == 204, response.status
+            with urlopen(
+                Request(f"{docs_url}/api/v1/templates", headers=template_headers),
+                timeout=10,
+                context=tls_context,
+            ) as response:
+                assert json.load(response)["items"] == []
             for size, expected in ((2 * 1024 * 1024, 401), (4 * 1024 * 1024 + 1, 413)):
                 # 在发送正文前，超限由 nginx 拒绝；允许大小的请求可到达业务鉴权。
                 connection = http.client.HTTPSConnection(

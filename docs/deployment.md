@@ -262,7 +262,7 @@ systemctl --user list-timers repflow-cert-renew.timer
 
 ## 9. 在线 API 文档（#107）
 
-助教和组员可在已部署的 HTTPS 入口打开 `/docs` 查看只读文档，无需登录。`/docs/openapi.yaml` 提供仓库中的 [OpenAPI 1.1.0](api/openapi.yaml) 原文。Swagger UI 5.35.0 的资源随镜像发布，页面关闭试调用。账号和训练接口继续按现有契约鉴权。
+助教和组员可在已部署的 HTTPS 入口打开 `/docs` 查看只读文档，无需登录。`/docs/openapi.yaml` 提供仓库中的 [OpenAPI 1.1.0](api/openapi.yaml) 原文，另可通过 `/docs?contract=nutrition`（`/docs/nutrition.yaml`）与 `/docs?contract=templates`（`/docs/templates.yaml`）查看饮食与训练模板契约原文。Swagger UI 5.35.0 的资源随镜像发布，页面关闭试调用。账号、训练、模板与饮食接口继续按现有契约鉴权。
 
 镜像构建使用 `--build-context api_contract=docs/api`，直接复制契约原文。更新 Swagger UI 时需同时更新版本、发布包校验和并复测页面。每次涉及契约的发布都执行构建和 HTTPS 检查，核对线上文档可下载且与对应提交逐字节一致。
 
@@ -298,7 +298,7 @@ HTTPS 入口（对外仅暴露 nginx 的 `80` / `8080` 端口）同时承担 Web
 
 ### 路由与缓存策略
 
-- `/api/v1/*`（白名单内含 `auth/register`、`auth/login`、`auth/logout`、`auth/password`、`workouts`、`nutrition`）、`/health`、`/docs` 及 `/.well-known/repflow-*` 按原有规则优先匹配。
+- `/api/v1/*`（白名单内含 `auth/register`、`auth/login`、`auth/logout`、`auth/password`、`workouts`、`templates`、`nutrition`）、`/health`、`/docs`（含 `/docs/openapi.yaml`、`/docs/nutrition.yaml`、`/docs/templates.yaml`）及 `/.well-known/repflow-*` 按原有规则优先匹配。
 - 未列入白名单的 `/api`、`/api/*`、`/docs/*`、`/.well-known/*` 与 `/openapi.json` 继续返回 `404`，不回落到前端页面。
 - `/assets/*` 直接映射 `/var/www/web/assets/*`，缺失时返回 `404`，命中时返回长期不可变缓存（`max-age=31536000, immutable`）。
 - 其余路径由 `location /` 通过 `try_files $uri $uri/ /index.html` 回落到 `index.html`（`Cache-Control: no-cache`、`X-Content-Type-Options: nosniff`），支持前端 SPA 路由。
