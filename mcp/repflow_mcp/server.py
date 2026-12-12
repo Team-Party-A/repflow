@@ -221,7 +221,7 @@ def personal_records(
 
 @mcp.tool()
 def list_exercises() -> dict[str, Any]:
-    """列出全部 22 个动作：exercise_id、中文名、主要/次要肌群、weight_kg 的含义。
+    """列出全部 34 个动作：exercise_id、中文名、主要/次要肌群、weight_kg 的含义。
 
     创建模板或按动作查询前用它确认 exercise_id。肌群 id 与中文名见 muscles。
     """

@@ -17,6 +17,7 @@ LOAD_MEANINGS = {
     "per_dumbbell": "单只哑铃的重量（两手各一只时不翻倍）",
     "barbell_total": "杠铃含杠总重",
     "added_to_bodyweight": "自重之外的额外负重，徒手记 0",
+    "stack_weight": "器械或拉索上标记的配重",
 }
 
 
@@ -94,6 +95,42 @@ EXERCISES = (
     Exercise(
         "ab_rollout", "腹轮滚出", "added_to_bodyweight", ("core",), ("shoulders",)
     ),
+    Exercise(
+        "dumbbell_reverse_fly",
+        "俯身哑铃飞鸟",
+        "per_dumbbell",
+        ("shoulders",),
+        ("back",),
+    ),
+    Exercise(
+        "dumbbell_y_raise", "哑铃 Y 字举", "per_dumbbell", ("shoulders",), ("back",)
+    ),
+    Exercise(
+        "cable_face_pull", "绳索面拉", "stack_weight", ("shoulders",), ("back", "arms")
+    ),
+    Exercise("machine_crunch", "器械卷腹", "stack_weight", ("core",)),
+    Exercise("lat_pulldown", "高位下拉", "stack_weight", ("back",), ("arms",)),
+    Exercise("reverse_lat_pulldown", "反手下拉", "stack_weight", ("back",), ("arms",)),
+    Exercise(
+        "seated_machine_row",
+        "坐姿器械拉背",
+        "stack_weight",
+        ("back",),
+        ("arms", "shoulders"),
+    ),
+    Exercise(
+        "seated_cable_row", "坐姿划船", "stack_weight", ("back",), ("arms", "shoulders")
+    ),
+    Exercise(
+        "incline_barbell_bench_press",
+        "上斜杠铃卧推",
+        "barbell_total",
+        ("chest",),
+        ("shoulders", "arms"),
+    ),
+    Exercise("pec_deck_fly", "坐姿夹胸", "stack_weight", ("chest",), ("shoulders",)),
+    Exercise("cable_triceps_pushdown", "三头下压", "stack_weight", ("arms",)),
+    Exercise("lying_leg_raise_crunch", "抬腿卷腹", "added_to_bodyweight", ("core",)),
 )
 
 BY_ID = {exercise.id: exercise for exercise in EXERCISES}

@@ -16,7 +16,7 @@ def backend_exercise_ids() -> set[str]:
 
 def test_exercise_ids_match_backend():
     assert set(BY_ID) == backend_exercise_ids()
-    assert len(EXERCISES) == len(BY_ID) == 22
+    assert len(EXERCISES) == len(BY_ID) == 34
 
 
 def test_every_exercise_has_valid_muscles():
