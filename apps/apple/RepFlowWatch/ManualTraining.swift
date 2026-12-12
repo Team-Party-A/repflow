@@ -189,8 +189,9 @@ final class ManualTraining: ObservableObject {
     }
 
     func adjustReps(by delta: Int) {
-        guard phase == .review, let count = current?.candidate?.reps, delta == -1 || delta == 1,
-            (0...9999).contains(count + delta)
+        guard let candidate = current?.candidate,
+            phase == .review || (phase == .active && candidate.automaticCurl != true),
+            delta == -1 || delta == 1, (0...9999).contains(candidate.reps + delta)
         else { return }
         updateCurrent { $0.candidate?.reps += delta }
     }

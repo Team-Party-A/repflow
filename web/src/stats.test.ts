@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { exerciseName } from "./catalog.ts";
+import { exerciseFor, exerciseName } from "./catalog.ts";
 import {
   muscleCounts,
   selectWorkouts,
@@ -158,4 +158,11 @@ test("空筛选结果与徒手组重量按实际值计算", () => {
     selectWorkouts([first], { ...noFilters, exercise: "push_up" }),
     [],
   );
+});
+
+test("上半身器械动作保留不同标识和配重口径", () => {
+  assert.equal(exerciseName("seated_machine_row"), "坐姿器械拉背");
+  assert.equal(exerciseName("seated_cable_row"), "坐姿划船");
+  assert.equal(exerciseFor("cable_triceps_pushdown")?.load, "器械标示配重");
+  assert.equal(exerciseFor("incline_barbell_bench_press")?.load, "含杠总重");
 });

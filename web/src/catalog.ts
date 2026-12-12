@@ -148,6 +148,78 @@ const catalog: Partial<Record<string, Exercise>> = {
     primary: ["core"],
     secondary: ["shoulders"],
   },
+  dumbbell_reverse_fly: {
+    name: "俯身哑铃飞鸟",
+    load: "单只哑铃",
+    primary: ["shoulders"],
+    secondary: ["back"],
+  },
+  dumbbell_y_raise: {
+    name: "哑铃 Y 字举",
+    load: "单只哑铃",
+    primary: ["shoulders"],
+    secondary: ["back"],
+  },
+  cable_face_pull: {
+    name: "绳索面拉",
+    load: "器械标示配重",
+    primary: ["shoulders"],
+    secondary: ["back", "arms"],
+  },
+  machine_crunch: {
+    name: "器械卷腹",
+    load: "器械标示配重",
+    primary: ["core"],
+    secondary: [],
+  },
+  lat_pulldown: {
+    name: "高位下拉",
+    load: "器械标示配重",
+    primary: ["back"],
+    secondary: ["arms"],
+  },
+  reverse_lat_pulldown: {
+    name: "反手下拉",
+    load: "器械标示配重",
+    primary: ["back"],
+    secondary: ["arms"],
+  },
+  seated_machine_row: {
+    name: "坐姿器械拉背",
+    load: "器械标示配重",
+    primary: ["back"],
+    secondary: ["arms", "shoulders"],
+  },
+  seated_cable_row: {
+    name: "坐姿划船",
+    load: "器械标示配重",
+    primary: ["back"],
+    secondary: ["arms", "shoulders"],
+  },
+  incline_barbell_bench_press: {
+    name: "上斜杠铃卧推",
+    load: "含杠总重",
+    primary: ["chest"],
+    secondary: ["shoulders", "arms"],
+  },
+  pec_deck_fly: {
+    name: "坐姿夹胸",
+    load: "器械标示配重",
+    primary: ["chest"],
+    secondary: ["shoulders"],
+  },
+  cable_triceps_pushdown: {
+    name: "三头下压",
+    load: "器械标示配重",
+    primary: ["arms"],
+    secondary: [],
+  },
+  lying_leg_raise_crunch: {
+    name: "抬腿卷腹",
+    load: "额外重量",
+    primary: ["core"],
+    secondary: [],
+  },
 };
 
 export function exerciseFor(id: string) {
