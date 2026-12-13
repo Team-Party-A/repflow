@@ -112,10 +112,10 @@ struct ManualWorkoutView: View {
                 recordSource: .manual, weightGrams: $0.weightGrams)
         }
         do {
-            // 原型里手动训练只记开始时间，ended_at 留空表示未知
+            // 点「完成训练」就是真实的结束时刻；周目标和趋势时长都按 endedAt - startedAt 统计
             try WorkoutStore(context: modelContext, userID: userID).create(
-                startedAt: startedAt, timeZone: TimeZone.current.identifier, origin: .phone,
-                sets: workoutSets)
+                startedAt: startedAt, endedAt: Date(), timeZone: TimeZone.current.identifier,
+                origin: .phone, sets: workoutSets)
             uploads.sync(userID: userID)
             dismiss()
         } catch {
