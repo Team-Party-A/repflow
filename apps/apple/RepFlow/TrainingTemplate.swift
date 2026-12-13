@@ -147,6 +147,7 @@ struct TrainingWeek {
             guard let end = session.end, end <= now else { return total }
             return total + max(0, end.timeIntervalSince(max(session.start, monday)))
         }
-        minutes = Int(seconds / 60)
+        // 和详情、训练列表、趋势页一样四舍五入，3.6 分钟四处都显示 4
+        minutes = Int((seconds / 60).rounded())
     }
 }
