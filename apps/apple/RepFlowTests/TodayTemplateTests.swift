@@ -31,6 +31,17 @@ final class TodayTemplateTests: XCTestCase {
         XCTAssertEqual(empty.minutes, 0)
     }
 
+    // #186 真机走查：3.6 分钟的训练在详情、列表、趋势页按四舍五入显示 4，今天页不能显示 3
+    func testWeeklyMinutesRoundLikeOtherDurationDisplays() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let now = try XCTUnwrap(
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 20)))
+        let session: (start: Date, end: Date?) = (now.addingTimeInterval(-216), now)
+        let week = TrainingWeek(sessions: [session], now: now, calendar: calendar)
+        XCTAssertEqual(week.minutes, 4)
+    }
+
     func testTemplateOwnershipAndPrefillSnapshots() throws {
         let container = try WorkoutStore.makeContainer(inMemory: true)
         let context = container.mainContext

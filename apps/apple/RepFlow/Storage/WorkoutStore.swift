@@ -38,10 +38,12 @@ struct WorkoutStore {
     /// 新训练从 revision 1 开始，sets 按数组顺序编号
     @discardableResult
     func create(
-        startedAt: Date, timeZone: String, origin: WorkoutOrigin, sets: [WorkoutSet]
+        startedAt: Date, endedAt: Date? = nil, timeZone: String, origin: WorkoutOrigin,
+        sets: [WorkoutSet]
     ) throws -> Workout {
         let workout = Workout(
             userID: userID, startedAt: startedAt, timeZone: timeZone, origin: origin)
+        workout.endedAt = endedAt
         try commit {
             context.insert(workout)
             for (index, set) in sets.enumerated() {
