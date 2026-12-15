@@ -9,6 +9,7 @@ struct RepFlowApp: App {
     @State private var selectedTab = 0
     @StateObject private var accounts: AccountStore
     @StateObject private var uploads: UploadQueue
+    @StateObject private var workoutPull: WorkoutPull
     @StateObject private var templateSync: TemplateSync
     @StateObject private var inbox: WatchInbox
     @Environment(\.scenePhase) private var scenePhase
@@ -27,6 +28,7 @@ struct RepFlowApp: App {
         _accounts = StateObject(wrappedValue: accounts)
         // 和页面共用 mainContext：训练和任务的改动彼此立即可见，不会读到另一个上下文的旧缓存
         let uploads = UploadQueue(context: container.mainContext, api: api, accounts: accounts)
+        let workoutPull = WorkoutPull(context: container.mainContext, api: api, accounts: accounts)
         let templateSync = TemplateSync(
             context: container.mainContext, api: api, accounts: accounts)
         let inbox = WatchInbox(
@@ -39,6 +41,7 @@ struct RepFlowApp: App {
         }
         RecordingTransfer.shared.onActivated = { MainActor.assumeIsolated { inbox.requestRetry() } }
         _uploads = StateObject(wrappedValue: uploads)
+        _workoutPull = StateObject(wrappedValue: workoutPull)
         _templateSync = StateObject(wrappedValue: templateSync)
         _inbox = StateObject(wrappedValue: inbox)
     }
@@ -72,25 +75,33 @@ struct RepFlowApp: App {
             .tint(Palette.text)
             .environmentObject(accounts)
             .environmentObject(uploads)
+            .environmentObject(workoutPull)
             .environmentObject(templateSync)
             .environmentObject(inbox)
-            // 登录和注册成功都会走到这里；同账号重新登录后接着发之前没传完的任务，
+            // 登录和注册成功都会走到这里；先续传本机待上传任务，再拉取云端已同步训练与模板，
             // 并请手表补发登录前没被接收的记录
             .onChange(of: accounts.current?.userID) { _, userID in
                 guard let userID else { return }
-                uploads.sync(userID: userID)
+                syncWorkouts(for: userID)
                 templateSync.sync(userID: userID)
                 inbox.requestRetry()
             }
         }
         .modelContainer(container)
-        // 冷启动也算回到前台：杀掉重开后没传完的任务会接着发
+        // 冷启动也算回到前台：先续传本机未传完任务，再拉取云端已同步训练与模板
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active { inbox.sendPendingDeletions() }
             if phase == .active, let userID = accounts.current?.userID {
-                uploads.sync(userID: userID)
+                syncWorkouts(for: userID)
                 templateSync.sync(userID: userID)
             }
+        }
+    }
+
+    private func syncWorkouts(for userID: UUID) {
+        Task {
+            await uploads.run(userID: userID)
+            await workoutPull.run(userID: userID)
         }
     }
 }
