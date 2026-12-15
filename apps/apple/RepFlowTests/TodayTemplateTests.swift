@@ -6,6 +6,22 @@ import XCTest
 
 @MainActor
 final class TodayTemplateTests: XCTestCase {
+    func testShelfIndicatorTracksViewportAndClampsBounce() {
+        func position(_ width: CGFloat, _ x: CGFloat) -> TemplateScrollPosition? {
+            TemplateScrollPosition(
+                contentWidth: 600, viewport: CGRect(x: x, y: 0, width: width, height: 100))
+        }
+        XCTAssertNil(position(600, 0))
+        XCTAssertNil(position(700, 0))
+        XCTAssertNil(position(0, 0))
+        XCTAssertEqual(position(300, -30)?.offset, 0)
+        XCTAssertEqual(position(300, 150)?.width, 150)
+        XCTAssertEqual(position(300, 150)?.offset, 75)
+        XCTAssertEqual(position(300, 320)?.offset, 150)
+        XCTAssertEqual(position(60, 540)?.width, 24)
+        XCTAssertEqual(position(60, 540)?.offset, 36)
+    }
+
     func testMondayBoundaryAndIncompleteWeek() throws {
         let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
         var calendar = Calendar(identifier: .gregorian)
