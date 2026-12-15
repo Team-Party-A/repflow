@@ -214,6 +214,7 @@ final class WorkoutPullTests: XCTestCase {
     private var context: ModelContext!
     private var queue: UploadQueue!
     private var pull: WorkoutPull!
+    private var pendingLogout: Task<Void, Never>?
 
     override func setUp() async throws {
         let defaults = UserDefaults(suiteName: "WorkoutPullTests")!
@@ -618,15 +619,25 @@ final class WorkoutPullTests: XCTestCase {
 
         // 拉取在途时退出登录，已拉回的旧账号数据不能写进本地
         let staleCloudID = UUID()
-        StubURLProtocol.handler = { _ in
-            DispatchQueue.main.sync {
-                MainActor.assumeIsolated {
-                    self.accounts.logout()
-                }
+        let localLogoutDone = DispatchSemaphore(value: 0)
+        StubURLProtocol.handler = { request in
+            if request.url?.lastPathComponent == "logout" {
+                return (204, Data())
             }
+            Task { @MainActor in
+                // logout() 在首个 await 前会同步清空本地 current 与 token
+                self.pendingLogout = Task { await self.accounts.logout() }
+                while self.accounts.current != nil {
+                    await Task.yield()
+                }
+                localLogoutDone.signal()
+            }
+            localLogoutDone.wait()
             return (200, pageData(items: [workoutJSON(id: staleCloudID, sets: [setJSON()])]))
         }
         await pull.run(userID: userA)
+        await pendingLogout?.value
+        pendingLogout = nil
         XCTAssertTrue(try storedWorkouts(of: userA).isEmpty)
         XCTAssertEqual(try storedWorkouts(of: userB).map(\.workoutID), [otherWorkout.workoutID])
     }
