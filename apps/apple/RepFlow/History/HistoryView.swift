@@ -6,6 +6,7 @@ struct HistoryView: View {
     let userID: UUID
 
     @EnvironmentObject private var uploads: UploadQueue
+    @EnvironmentObject private var workoutPull: WorkoutPull
     @EnvironmentObject private var inbox: WatchInbox
     @Query private var workouts: [Workout]
 
@@ -66,6 +67,10 @@ struct HistoryView: View {
                 .padding(.horizontal, 20)
             }
             .pageBackground()
+            .refreshable {
+                await uploads.run(userID: userID)
+                await workoutPull.run(userID: userID)
+            }
             .navigationTitle("训练")
             .navigationDestination(for: UUID.self) { workoutID in
                 WorkoutDetailView(userID: userID, workoutID: workoutID)
