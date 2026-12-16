@@ -17,6 +17,19 @@ final class ManualTrainingTests: XCTestCase {
         try FileManager.default.removeItem(at: fileURL.deletingLastPathComponent())
     }
 
+    func testWeightButtonsPreserveExactInputAndDistinguishZeroFromBlank() throws {
+        var text = ""
+        for _ in 0..<10 { text = try XCTUnwrap(WeightAdjustment.increase.applying(to: text)) }
+        XCTAssertEqual(try SetInput.weightGrams(from: text), 5000)
+        XCTAssertEqual(WeightAdjustment.decrease.applying(to: "5.125"), "4.625")
+        XCTAssertEqual(WeightAdjustment.decrease.applying(to: "0.25"), "0")
+        XCTAssertEqual(WeightAdjustment.decrease.applying(to: "0"), "")
+        XCTAssertNil(WeightAdjustment.decrease.applying(to: ""))
+        XCTAssertEqual(WeightAdjustment.increase.applying(to: "999.9"), "1000")
+        XCTAssertNil(WeightAdjustment.increase.applying(to: "1000"))
+        XCTAssertNil(WeightAdjustment.increase.applying(to: "1.2.3"))
+    }
+
     func testAllSharedExercisesCanCompleteManualSetsWithoutDuplicateSaves() throws {
         let training = ManualTraining(fileURL: fileURL)
         XCTAssertTrue(training.storageReady)

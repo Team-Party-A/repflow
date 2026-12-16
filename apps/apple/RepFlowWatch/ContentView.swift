@@ -10,6 +10,7 @@ struct ContentView: View {
     @State private var trialCounting = false
     @State private var weightText = ""
     @State private var weightError: String?
+    @State private var editingWeight = false
     @State private var confirmDiscard = false
     @State private var confirmEnd = false
 
@@ -90,6 +91,20 @@ struct ContentView: View {
         }
     }
 
+    private func weightButton(_ change: WeightAdjustment) -> some View {
+        let next = change.applying(to: weightText)
+        let title = change == .increase ? "增加 0.5 千克" : (next == "" ? "清空重量" : "减少 0.5 千克")
+        return action(
+            title, icon: change == .increase ? "plus" : "minus",
+            enabled: next != nil, symbolOnly: true
+        ) {
+            // 长按可能复用同一个回调，每次都要从最新重量继续调整。
+            if let updated = change.applying(to: weightText) { weightText = updated }
+        }
+        .frame(width: 40)
+        .buttonRepeatBehavior(.enabled)
+    }
+
     @ViewBuilder private var phaseContent: some View {
         switch training.phase {
         case .choose, .rest:
@@ -114,7 +129,33 @@ struct ContentView: View {
             if let exercise = ExerciseCatalog.exercise(id: exerciseID) {
                 VStack(alignment: .leading) {
                     Text(weightLabel(exercise.load)).font(.footnote)
-                    TextField("重量（可不填）", text: $weightText)
+                    HStack(spacing: 4) {
+                        weightButton(.decrease)
+                        Button {
+                            editingWeight = true
+                        } label: {
+                            Text(weightText.isEmpty ? "可选" : weightText)
+                                .lineLimit(1).minimumScaleFactor(0.5).monospacedDigit()
+                                .foregroundStyle(Color(weightText.isEmpty ? "text2" : "text"))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .background(Color("raised"), in: RoundedRectangle(cornerRadius: 10))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(weightLabel(exercise.load))
+                        .accessibilityValue(weightText.isEmpty ? "未填写" : weightText)
+                        .sheet(isPresented: $editingWeight) {
+                            ScrollView {
+                                Text(weightLabel(exercise.load)).font(.footnote)
+                                TextField("重量（可不填）", text: $weightText)
+                                Button("完成") { editingWeight = false }
+                                Button("清空重量") {
+                                    weightText = ""
+                                    editingWeight = false
+                                }
+                            }
+                        }
+                        weightButton(.increase)
+                    }
                     if let weightError {
                         Text(weightError).font(.footnote).foregroundStyle(Color("red"))
                     }
@@ -353,6 +394,29 @@ struct ContentView: View {
             .foregroundStyle(primary ? Color.black : Color("text"))
         }
         .buttonStyle(.plain).accessibilityLabel(title).disabled(!enabled).opacity(enabled ? 1 : 0.4)
+    }
+}
+
+enum WeightAdjustment {
+    case increase, decrease
+
+    // nil 表示该方向不可调整；空字符串表示从明确的 0 kg 退回未填写。
+    func applying(to text: String) -> String? {
+        let grams: Int?
+        do {
+            grams = try SetInput.weightGrams(from: text)
+        } catch {
+            return nil
+        }
+        switch self {
+        case .increase:
+            let current = grams ?? 0
+            guard current < SetInput.maxWeightGrams else { return nil }
+            return SetInput.weightText(grams: min(current + 500, SetInput.maxWeightGrams))
+        case .decrease:
+            guard let grams else { return nil }
+            return grams == 0 ? "" : SetInput.weightText(grams: max(0, grams - 500))
+        }
     }
 }
 

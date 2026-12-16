@@ -123,7 +123,20 @@ struct WeeklyGoalSetting: View {
     }
 }
 
+struct TemplateScrollPosition: Equatable {
+    let width: CGFloat
+    let offset: CGFloat
+
+    init?(contentWidth: CGFloat, viewport: CGRect) {
+        guard viewport.width > 0, contentWidth > viewport.width else { return nil }
+        width = min(viewport.width, max(24, viewport.width * viewport.width / contentWidth))
+        let progress = min(1, max(0, viewport.minX / (contentWidth - viewport.width)))
+        offset = progress * (viewport.width - width)
+    }
+}
+
 private struct TemplateShelf: View {
+    @State private var scrollPosition: TemplateScrollPosition?
     let userID: UUID
     let start: ([DraftSet]) -> Void
     @Environment(\.modelContext) private var context
@@ -142,7 +155,14 @@ private struct TemplateShelf: View {
 
     var body: some View {
         VStack(alignment: .leading) {
-            Text("我的模板").font(.headline)
+            HStack {
+                Text("我的模板").font(.headline)
+                Spacer()
+                if scrollPosition != nil {
+                    Label("左右滑动", systemImage: "arrow.left.and.right")
+                        .font(.caption).foregroundStyle(Palette.text2)
+                }
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
                     ForEach(templates) { template in
@@ -182,6 +202,25 @@ private struct TemplateShelf: View {
                         Label("新建模板", systemImage: "plus").padding().card()
                     }
                 }
+                .onGeometryChange(for: TemplateScrollPosition?.self) { proxy in
+                    guard let viewport = proxy.bounds(of: .scrollView(axis: .horizontal)) else {
+                        return nil
+                    }
+                    return TemplateScrollPosition(
+                        contentWidth: proxy.size.width, viewport: viewport)
+                } action: { position in
+                    scrollPosition = position
+                }
+            }
+            if let scrollPosition {
+                Capsule().fill(Palette.text2.opacity(0.2))
+                    .frame(height: 4)
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(Palette.text2)
+                            .frame(width: scrollPosition.width)
+                            .offset(x: scrollPosition.offset)
+                    }
+                    .accessibilityHidden(true)
             }
         }
         .sheet(isPresented: $creating) { TemplateEditor(userID: userID) }
