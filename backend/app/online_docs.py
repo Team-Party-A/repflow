@@ -29,6 +29,7 @@ async def docs_asset(name: str) -> FileResponse:
     types = {
         "openapi.yaml": "application/yaml",
         "nutrition.yaml": "application/yaml",
+        "templates.yaml": "application/yaml",
         "init.js": "text/javascript",
         "swagger-ui-bundle.js": "text/javascript",
         "swagger-ui.css": "text/css",

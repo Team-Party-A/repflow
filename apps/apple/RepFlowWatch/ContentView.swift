@@ -5,8 +5,11 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var transfer: RecordingTransfer
     @StateObject private var health = WorkoutHealth()
-    @StateObject private var sampling = CurlSampling()
+    @StateObject private var sampling = RepSampling()
     @State private var exerciseID = ""
+    @State private var trialCounting = false
+    @State private var weightText = ""
+    @State private var weightError: String?
     @State private var confirmDiscard = false
     @State private var confirmEnd = false
 
@@ -78,6 +81,15 @@ struct ContentView: View {
         }
     }
 
+    private func weightLabel(_ load: ExerciseLoad) -> String {
+        switch load {
+        case .perDumbbell: "单只哑铃重量（kg）"
+        case .barbellTotal: "含杠总重（kg）"
+        case .stackWeight: "器械标示配重（kg）"
+        case .addedToBodyweight: "额外负重（kg）"
+        }
+    }
+
     @ViewBuilder private var phaseContent: some View {
         switch training.phase {
         case .choose, .rest:
@@ -96,23 +108,59 @@ struct ContentView: View {
                     Text(ExerciseCatalog.exercise(id: exerciseID)?.displayName ?? "请选择动作")
                 }
             }
+            if selectedCounter?.isTrial == true, training.current?.sets.isEmpty != false {
+                Toggle("试用自动计次", isOn: $trialCounting).font(.footnote)
+            }
+            if let exercise = ExerciseCatalog.exercise(id: exerciseID) {
+                VStack(alignment: .leading) {
+                    Text(weightLabel(exercise.load)).font(.footnote)
+                    TextField("重量（可不填）", text: $weightText)
+                    if let weightError {
+                        Text(weightError).font(.footnote).foregroundStyle(Color("red"))
+                    }
+                }
+                .onChange(of: weightText) { _, _ in weightError = nil }
+                .onChange(of: exerciseID) { _, _ in
+                    weightText = ""
+                    weightError = nil
+                    trialCounting = false
+                }
+            }
             action(
                 "开始第 \((training.current?.sets.count ?? 0) + 1) 组", icon: "play.fill",
                 primary: true, enabled: ExerciseCatalog.exercise(id: exerciseID) != nil
             ) {
                 guard training.current?.candidate == nil else { return }
-                let automatic = exerciseID == "dumbbell_curl"
-                training.startSet(exerciseID: exerciseID, automaticCurl: automatic)
+                let mode = selectedCounter.flatMap {
+                    $0.isTrial && !isTrialCountingEnabled ? nil : $0
+                }
+                let grams: Int?
+                do throws(SetInput.ValidationError) {
+                    grams = try SetInput.weightGrams(from: weightText)
+                } catch {
+                    weightError = error.message
+                    return
+                }
+                training.startSet(
+                    exerciseID: exerciseID, automaticCurl: mode != nil, weightGrams: grams)
                 if let workout = training.current, workout.candidate != nil {
+                    weightText = ""
+                    weightError = nil
                     health.start(workout)
                 }
-                if automatic, let candidate = training.current?.candidate,
+                if let mode, let candidate = training.current?.candidate,
                     candidate.automaticCurl == true
                 {
-                    sampling.start(candidate.id)
+                    sampling.start(candidate.id, mode: mode)
                 }
             }
-            if exerciseID == "dumbbell_curl" {
+            if let selectedCounter, selectedCounter.isTrial, isTrialCountingEnabled {
+                Label(
+                    selectedCounter.usesRelatedExerciseData
+                        ? "相近动作规则 · 请核对次数" : "试用估计 · 请核对次数",
+                    systemImage: "applewatch"
+                ).font(.footnote)
+            } else if selectedCounter?.isTrial == false {
                 Label("自动计次 · 核对保存后同步到手机", systemImage: "applewatch")
                     .font(.footnote)
             } else if !exerciseID.isEmpty {
@@ -147,13 +195,12 @@ struct ContentView: View {
                     }.font(.footnote).monospacedDigit()
                 }
                 if candidate.automaticCurl == true {
-                    curlControls(candidate)
+                    automaticControls(candidate)
                 } else {
                     Text("第 \((training.current?.sets.count ?? 0) + 1) 组 · 手动训练").font(.footnote)
-                    Text("0 次").font(.system(size: 64, weight: .heavy)).fontWidth(.compressed)
-                        .accessibilityLabel("未录入次数")
-                    Text("未接入自动计次\n结束本组后手动填写次数")
-                        .font(.footnote).foregroundStyle(Color("text2"))
+                    Text("\(candidate.reps) 次").font(.system(size: 54, weight: .heavy))
+                        .fontWidth(.compressed).monospacedDigit()
+                    repAdjustments(candidate)
                     HStack {
                         Text("已用时间")
                         Text(candidate.startedAt, style: .timer).monospacedDigit()
@@ -176,15 +223,7 @@ struct ContentView: View {
                 Text("\(candidate.reps) 次").font(.system(size: 48, weight: .heavy))
                     .fontWidth(.compressed).monospacedDigit().minimumScaleFactor(0.6).lineLimit(1)
                     .accessibilityLabel("最终次数 \(candidate.reps) 次")
-                HStack(spacing: 16) {
-                    action("减 1 次", icon: "minus", enabled: candidate.reps > 0, symbolOnly: true) {
-                        training.adjustReps(by: -1)
-                    }
-                    action("加 1 次", icon: "plus", enabled: candidate.reps < 9999, symbolOnly: true)
-                    {
-                        training.adjustReps(by: 1)
-                    }
-                }
+                repAdjustments(candidate)
                 if let estimate = candidate.frozenEstimate {
                     Text("原估计 \(estimate) 次").font(.footnote)
                     if let reason = candidate.interruption {
@@ -215,7 +254,18 @@ struct ContentView: View {
         }
     }
 
-    @ViewBuilder private func curlControls(_ candidate: ManualTrainingSet) -> some View {
+    private func repAdjustments(_ candidate: ManualTrainingSet) -> some View {
+        HStack(spacing: 16) {
+            action("减 1 次", icon: "minus", enabled: candidate.reps > 0, symbolOnly: true) {
+                training.adjustReps(by: -1)
+            }
+            action("加 1 次", icon: "plus", enabled: candidate.reps < 9999, symbolOnly: true) {
+                training.adjustReps(by: 1)
+            }
+        }
+    }
+
+    @ViewBuilder private func automaticControls(_ candidate: ManualTrainingSet) -> some View {
         if sampling.setID != candidate.id {
             Text("采样会话已中断，请放弃本组后重新开始。")
             Button("放弃本组", role: .destructive) { confirmDiscard = true }
@@ -231,14 +281,14 @@ struct ContentView: View {
                 action("结束本组", icon: "stop.fill") {
                     sampling.stop()
                     if case .stopped(let end) = sampling.phase {
-                        training.freezeCurl(
+                        training.freezeAutomaticCount(
                             setID: candidate.id, estimate: sampling.count, at: end,
                             metrics: sampling.metrics)
                     }
                 }
             case .stopped(let end):
                 Button("重试进入核对") {
-                    training.freezeCurl(
+                    training.freezeAutomaticCount(
                         setID: candidate.id, estimate: sampling.count, at: end,
                         metrics: sampling.metrics)
                 }
@@ -248,7 +298,7 @@ struct ContentView: View {
                 if sampling.hasSample {
                     Text("中断前估计 \(sampling.count) 次")
                     action("核对已记录次数", icon: "pencil") {
-                        training.freezeCurl(
+                        training.freezeAutomaticCount(
                             setID: candidate.id, estimate: sampling.count, at: end,
                             interruption: reason, metrics: sampling.metrics)
                     }
@@ -269,8 +319,17 @@ struct ContentView: View {
         }
     }
 
+    private var selectedCounter: AutomaticRepExercise? {
+        ExerciseCatalog.exercise(id: exerciseID)?.automaticCounter
+    }
+
+    private var isTrialCountingEnabled: Bool {
+        if let first = training.current?.sets.first { return first.message != nil }
+        return trialCounting
+    }
+
     private var localNotice: some View {
-        Label("手动记录 · 未接入自动计次\n仅保存在手表，不发送到手机", systemImage: "applewatch")
+        Label("手动记录 · 仅保存在手表", systemImage: "applewatch")
             .font(.footnote).foregroundStyle(Color("text2"))
     }
 
@@ -329,6 +388,9 @@ private struct WorkoutSummary: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("第 \(index + 1) 组 · \(exerciseName(set.exerciseID))")
                     Text("\(set.reps) 次").font(.headline)
+                    if let grams = set.weightGrams {
+                        Text("\(SetInput.weightText(grams: grams)) kg")
+                    }
                     Text(set.message?.delivery.label ?? "手动").font(.footnote)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                     .padding(8).background(Color("surface"), in: RoundedRectangle(cornerRadius: 12))

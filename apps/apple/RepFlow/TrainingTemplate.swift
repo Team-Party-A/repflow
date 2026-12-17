@@ -43,12 +43,28 @@ final class TrainingTemplate {
     var name: String
     @Relationship(deleteRule: .cascade, inverse: \TrainingTarget.template)
     var targets: [TrainingTarget]
+    /// 最后修改时刻，精度毫秒；云端以它判定谁的版本更新。新增属性必须在声明处给默认值，
+    /// SwiftData 才能对升级前的本地库做轻量迁移；老模板拿到哨兵值，首次同步前改成当时的时刻。
+    var updatedAt: Date = TrainingTemplate.legacyTimestamp
+    /// 最近一次与云端对齐时的 updated_at；nil 表示从没同步过
+    var syncedAt: Date?
+    /// 非 nil 表示已在本机删除，等云端确认后再真正移除
+    var deletedAt: Date?
 
-    init(userID: UUID, name: String) {
-        templateID = UUID()
+    nonisolated static let legacyTimestamp = Date(timeIntervalSince1970: 0)
+
+    init(
+        userID: UUID, name: String, templateID: UUID = UUID(), updatedAt: Date = TemplateTime.now()
+    ) {
+        self.templateID = templateID
         self.userID = userID
         self.name = name
+        self.updatedAt = updatedAt
         targets = []
+    }
+
+    var needsUpload: Bool {
+        TemplateMerge.needsUpload(updatedAt: updatedAt, syncedAt: syncedAt, deletedAt: deletedAt)
     }
 
     func replaceTargets(with values: [TemplateTarget], in context: ModelContext) {
@@ -65,7 +81,13 @@ final class TrainingTemplate {
         targets.sorted { $0.position < $1.position }.map(\.value)
     }
 
+    /// 界面上能看到的模板：待删除的不算
     static func owned(by userID: UUID) -> Predicate<TrainingTemplate> {
+        #Predicate { $0.userID == userID && $0.deletedAt == nil }
+    }
+
+    /// 同步要处理的全部模板，包含等着上传删除的
+    static func syncScope(of userID: UUID) -> Predicate<TrainingTemplate> {
         #Predicate { $0.userID == userID }
     }
 }

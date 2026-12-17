@@ -28,7 +28,7 @@ final class ManualTrainingTests: XCTestCase {
             training.startSet(exerciseID: "push_up", at: start)
             XCTAssertEqual(training.current?.candidate?.id, candidateID)
             training.adjustReps(by: 1)
-            XCTAssertEqual(training.current?.candidate?.reps, 0)
+            XCTAssertEqual(training.current?.candidate?.reps, 1)
             training.endSet(at: start.addingTimeInterval(30))
             training.adjustReps(by: -1)
             training.saveSet()
@@ -71,6 +71,22 @@ final class ManualTrainingTests: XCTestCase {
         XCTAssertNotEqual(training.current?.id, workoutID)
         XCTAssertEqual(training.snapshot.workouts.first?.totalReps, 2)
         XCTAssertEqual(training.current?.candidate?.reps, 0)
+    }
+
+    func testManualExerciseCountsWhileTrainingAndRestoresSavedReps() {
+        let training = ManualTraining(fileURL: fileURL)
+        training.startSet(exerciseID: "machine_crunch", automaticCurl: false, at: start)
+        training.adjustReps(by: -1)
+        XCTAssertEqual(training.current?.candidate?.reps, 0)
+        training.adjustReps(by: 1)
+        training.adjustReps(by: 1)
+        training.endSet(at: start.addingTimeInterval(10))
+        XCTAssertEqual(training.current?.candidate?.reps, 2)
+        training.adjustReps(by: -1)
+        training.saveSet()
+        let restored = ManualTraining(fileURL: fileURL)
+        XCTAssertEqual(restored.current?.sets.first?.reps, 1)
+        XCTAssertTrue(restored.current?.readyMessages.isEmpty == true)
     }
 
     func testFailedSaveAndEndKeepCandidateAndDiskUntilRetry() throws {

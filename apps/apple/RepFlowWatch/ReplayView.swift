@@ -31,7 +31,7 @@ struct CurlReplaySource {
 }
 
 struct ReplayView: View {
-    @StateObject private var sampling = CurlSampling()
+    @StateObject private var sampling = RepSampling()
     @State private var run: UUID?
     @State private var reviewed: Int?
     @State private var problem: String?

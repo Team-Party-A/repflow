@@ -127,6 +127,7 @@ private struct TemplateShelf: View {
     let userID: UUID
     let start: ([DraftSet]) -> Void
     @Environment(\.modelContext) private var context
+    @EnvironmentObject private var templateSync: TemplateSync
     @Query private var templates: [TrainingTemplate]
     @State private var creating = false
     @State private var editing: TrainingTemplate?
@@ -191,9 +192,15 @@ private struct TemplateShelf: View {
             presenting: deletion
         ) { item in
             Button("删除模板", role: .destructive) {
-                context.delete(item)
+                // 同步过的模板只做删除标记，云端确认后才真删；没同步过的云端不知道它，直接删
+                if item.syncedAt == nil {
+                    context.delete(item)
+                } else {
+                    item.deletedAt = TemplateTime.now()
+                }
                 do {
                     try context.save()
+                    templateSync.sync(userID: userID)
                 } catch {
                     context.rollback()
                     self.error = error.localizedDescription

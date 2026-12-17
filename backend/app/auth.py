@@ -55,13 +55,18 @@ async def database_session(request: Request):
 DatabaseSession = Annotated[AsyncSession, Depends(database_session)]
 
 
-async def authenticated_user_id(request: Request, session: AsyncSession) -> UUID:
+def bearer_digest(request: Request) -> bytes:
     scheme, separator, token = request.headers.get("Authorization", "").partition(" ")
     if scheme.lower() != "bearer" or not separator or not token:
         raise APIError(401, "AUTH_REQUIRED", "请重新登录")
+    return token_digest(token)
+
+
+async def authenticated_user_id(request: Request, session: AsyncSession) -> UUID:
+    digest = bearer_digest(request)
     user_id = await session.scalar(
         select(LoginSession.user_id).where(
-            LoginSession.token_hash == token_digest(token),
+            LoginSession.token_hash == digest,
             LoginSession.revoked_at.is_(None),
             LoginSession.expires_at > now_utc(),
         )
@@ -74,7 +79,13 @@ async def authenticated_user_id(request: Request, session: AsyncSession) -> UUID
 class Credentials(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
     username: str = Field(min_length=3, max_length=32, pattern=r"^[A-Za-z0-9_]+$")
-    password: SecretStr = Field(min_length=15, max_length=128)
+    password: SecretStr = Field(min_length=8, max_length=128)
+
+
+class ChangePasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    current_password: SecretStr = Field(min_length=1, max_length=128)
+    new_password: SecretStr = Field(min_length=8, max_length=128)
 
 
 class AuthResult(BaseModel):
@@ -155,15 +166,13 @@ async def login(credentials: Credentials, request: Request, session: DatabaseSes
 
 @router.post("/logout", status_code=204)
 async def logout(request: Request, session: DatabaseSession):
-    scheme, separator, token = request.headers.get("Authorization", "").partition(" ")
-    if scheme.lower() != "bearer" or not separator or not token:
-        raise APIError(401, "AUTH_REQUIRED", "请重新登录")
+    digest = bearer_digest(request)
     timestamp = now_utc()
     async with session.begin():
         revoked = await session.scalar(
             update(LoginSession)
             .where(
-                LoginSession.token_hash == token_digest(token),
+                LoginSession.token_hash == digest,
                 LoginSession.revoked_at.is_(None),
                 LoginSession.expires_at > timestamp,
             )
@@ -172,4 +181,65 @@ async def logout(request: Request, session: DatabaseSession):
         )
         if revoked is None:
             raise APIError(401, "AUTH_REQUIRED", "请重新登录")
+    return Response(status_code=204)
+
+
+@router.post("/password", status_code=204)
+async def change_password(
+    payload: ChangePasswordRequest, request: Request, session: DatabaseSession
+):
+    digest = bearer_digest(request)
+    async with session.begin():
+        row = (
+            await session.execute(
+                select(User.user_id, User.password_hash)
+                .join(LoginSession, LoginSession.user_id == User.user_id)
+                .where(
+                    LoginSession.token_hash == digest,
+                    LoginSession.revoked_at.is_(None),
+                    LoginSession.expires_at > now_utc(),
+                )
+            )
+        ).one_or_none()
+    if row is None:
+        raise APIError(401, "AUTH_REQUIRED", "请重新登录")
+    user_id, stored_hash = row
+    valid = await password_work(
+        request,
+        passwords.verify,
+        payload.current_password.get_secret_value(),
+        stored_hash,
+    )
+    if not valid:
+        raise APIError(401, "INVALID_CREDENTIALS", "旧密码错误")
+    encoded = await password_work(
+        request, passwords.hash, payload.new_password.get_secret_value()
+    )
+    timestamp = now_utc()
+    async with session.begin():
+        # 哈希计算期间会话可能被并发注销或其他设备改密撤销，写入前加行锁复核。
+        active = await session.scalar(
+            select(LoginSession.token_hash)
+            .where(
+                LoginSession.token_hash == digest,
+                LoginSession.user_id == user_id,
+                LoginSession.revoked_at.is_(None),
+                LoginSession.expires_at > timestamp,
+            )
+            .with_for_update()
+        )
+        if active is None:
+            raise APIError(401, "AUTH_REQUIRED", "请重新登录")
+        await session.execute(
+            update(User).where(User.user_id == user_id).values(password_hash=encoded)
+        )
+        await session.execute(
+            update(LoginSession)
+            .where(
+                LoginSession.user_id == user_id,
+                LoginSession.token_hash != digest,
+                LoginSession.revoked_at.is_(None),
+            )
+            .values(revoked_at=timestamp)
+        )
     return Response(status_code=204)

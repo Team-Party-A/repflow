@@ -66,7 +66,7 @@
 | final_rep_count | 用户确认的整数，1–9999；0、负数、小数不可保存，1／2 次短组合法 |
 | estimated_rep_count | 原自动估计的整数，0–2147483647；不能用修正后的最终次数回填；仅作诊断，不影响该组交接 |
 | record_source | 固定 `automatic`；自动计次后人工修正仍是 automatic |
-| weight_grams | v1 手表固定 null，表示未填写；重量录入不是 Watch Must，手机补填后旧补发不得覆盖 |
+| weight_grams | 必传。未填写时为 null（兼容旧手表），填写时为 0–1,000,000 的整数克，0 表示明确填写零重量。手机修改后旧消息补发不得覆盖。旧手机仅接受 null，已填重量的组在手机升级后补发 |
 | avg_heart_rate_bpm、max_heart_rate_bpm | 可选，组起止区间内的平均、最高心率，整数 bpm（1–1000）；平均不能超过最高 |
 | rep_metrics | 可选。按自动计次顺序排列的非空数组，长度等于 estimated_rep_count。每项含从 1 连续递增的整数 index，以及有限正数 lift_seconds（上举秒数）、lower_seconds（下放至计次确认的秒数）、amplitude_degrees（上举角度，度） |
 
@@ -256,7 +256,7 @@ session.transferUserInfo(envelope)
 | #32 / PR #49 对齐项 | 本契约结论（#49 照此执行） |
 | --- | --- |
 | W34-ID | UUIDv4 小写、跨端原 ID、冲突不覆盖；手机手动 ID 同规则 |
-| W34-EXERCISE | 稳定 exercise_id、共享字典，名单待算法确认；Watch 重量 null，手机可补填 |
+| W34-EXERCISE | 稳定 exercise_id、共享字典，名单待算法确认；Watch 可选填重量，未填传 null，手机可修改 |
 | W34-TIME | started_at / ended_at / time_zone 同名同义；手表收齐组 ack 才发送结束；手机无需暂存结束等组 |
 | W34-COUNT | final_rep_count 1–9999，estimated_rep_count 0–2147483647，与 #49 一致；修正不改变 automatic |
 | W34-RETRY | 手机维护 revision；去重／删除／结束交接标记独立于可编辑记录，旧消息不覆盖、不恢复；不保存原始快照 |

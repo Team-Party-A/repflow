@@ -176,6 +176,7 @@ struct SetFormView: View {
         switch ExerciseCatalog.exercise(id: exerciseID)?.load {
         case .perDumbbell: "填单只哑铃的重量"
         case .barbellTotal: "填杠铃含杠总重"
+        case .stackWeight: "填器械标示的配重"
         case .addedToBodyweight: "填自重之外的额外负重，徒手填 0"
         case nil: ""
         }

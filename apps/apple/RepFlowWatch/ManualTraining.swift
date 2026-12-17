@@ -9,11 +9,13 @@ struct ManualTrainingSet: Codable, Identifiable {
     let startedAt: Date
     var endedAt: Date?
     var message: TrainingMessage?
+    // Keep the persisted key for records created before automatic shoulder press support.
     var automaticCurl: Bool?
     var frozenEstimate: Int?
     var interruption: String?
     var repMetrics: [RepMetric]?
     var vitals: WorkoutVitals?
+    var weightGrams: Int?
     var reps = 0
 }
 
@@ -121,11 +123,19 @@ final class ManualTraining: ObservableObject {
         }
     }
 
-    func startSet(exerciseID: String, automaticCurl: Bool? = nil, at date: Date = Date()) {
+    func startSet(
+        exerciseID: String, automaticCurl: Bool? = nil, weightGrams: Int? = nil,
+        at date: Date = Date()
+    ) {
         guard storageReady, phase == .choose || phase == .rest,
             ExerciseCatalog.exercise(id: exerciseID) != nil
         else { return }
-        guard automaticCurl != true || exerciseID == "dumbbell_curl" else { return }
+        guard weightGrams.map({ (0...SetInput.maxWeightGrams).contains($0) }) ?? true else {
+            return
+        }
+        guard automaticCurl != true || RepSampling.Mode(rawValue: exerciseID) != nil else {
+            return
+        }
         if let automaticCurl, let first = current?.sets.first,
             (first.message != nil) != automaticCurl
         {
@@ -144,7 +154,7 @@ final class ManualTraining: ObservableObject {
         next.workouts[index].rest = nil
         next.workouts[index].candidate = ManualTrainingSet(
             exerciseID: exerciseID, startedAt: date,
-            automaticCurl: automaticCurl == true ? true : nil)
+            automaticCurl: automaticCurl == true ? true : nil, weightGrams: weightGrams)
         persist(next)
     }
 
@@ -158,7 +168,7 @@ final class ManualTraining: ObservableObject {
         updateCurrent { $0.candidate?.endedAt = date }
     }
 
-    func freezeCurl(
+    func freezeAutomaticCount(
         setID: UUID, estimate: Int, at end: Date, interruption: String? = nil,
         metrics: [RepMetric] = []
     ) {
@@ -179,8 +189,9 @@ final class ManualTraining: ObservableObject {
     }
 
     func adjustReps(by delta: Int) {
-        guard phase == .review, let count = current?.candidate?.reps, delta == -1 || delta == 1,
-            (0...9999).contains(count + delta)
+        guard let candidate = current?.candidate,
+            phase == .review || (phase == .active && candidate.automaticCurl != true),
+            delta == -1 || delta == 1, (0...9999).contains(candidate.reps + delta)
         else { return }
         updateCurrent { $0.candidate?.reps += delta }
     }

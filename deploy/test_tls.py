@@ -1,6 +1,7 @@
 import fcntl
 import json
 import os
+import re
 import stat
 import tempfile
 import time
@@ -218,3 +219,31 @@ class RenewalTests(unittest.TestCase):
         ):
             with self.subTest(data=data), self.assertRaises(TLSCheckError):
                 check_renewal_status(data)
+
+    def test_nginx_tls_conf_whitelists_template_routes_and_docs(self):
+        conf = (DEPLOY / "nginx.tls.conf").read_text(encoding="utf-8")
+        patterns = [
+            re.compile(match.group(1))
+            for match in re.finditer(r'location\s+~\s+"([^"]+)"', conf)
+        ]
+
+        def matched(path):
+            return any(pattern.search(path) for pattern in patterns)
+
+        for allowed in (
+            "/api/v1/templates",
+            "/api/v1/templates/00000000-0000-4000-8000-000000000001",
+            "/docs/templates.yaml",
+            "/docs/openapi.yaml",
+            "/docs/nutrition.yaml",
+        ):
+            with self.subTest(allowed=allowed):
+                self.assertTrue(matched(allowed))
+        for rejected in (
+            "/api/v1/templates/",
+            "/api/v1/templates/00000000-0000-4000-8000-000000000001/extra",
+            "/docs/other.yaml",
+            "/docs/missing",
+        ):
+            with self.subTest(rejected=rejected):
+                self.assertFalse(matched(rejected))

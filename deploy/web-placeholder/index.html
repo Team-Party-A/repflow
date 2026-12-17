@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RepFlow Web 看板</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --ground: #f5f5f3;
+      --surface: #ffffff;
+      --text: #141413;
+      --text-2: #5c5c58;
+      --accent: #141413;
+      --accent-text: #d7ff3b;
+      --border: rgba(20, 20, 19, 0.08);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --ground: #0e0e0d;
+        --surface: #181816;
+        --text: #f4f4f1;
+        --text-2: #a5a59e;
+        --accent: #d7ff3b;
+        --accent-text: #0e0e0d;
+        --border: rgba(244, 244, 241, 0.1);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+      background: var(--ground);
+      color: var(--text);
+    }
+    main {
+      width: 100%;
+      max-width: 460px;
+      padding: 32px 28px;
+      border-radius: 20px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 36px;
+      line-height: 1.1;
+      letter-spacing: -0.02em;
+    }
+    .badge {
+      display: inline-block;
+      margin-bottom: 16px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--accent);
+      color: var(--accent-text);
+    }
+    p {
+      margin: 0 0 14px;
+      font-size: 15px;
+      line-height: 1.6;
+      color: var(--text-2);
+    }
+    .links {
+      display: flex;
+      gap: 12px;
+      margin-top: 22px;
+      flex-wrap: wrap;
+    }
+    a {
+      display: inline-flex;
+      align-items: center;
+      padding: 10px 16px;
+      border-radius: 999px;
+      font-size: 14px;
+      font-weight: 600;
+      text-decoration: none;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    a.primary {
+      background: var(--accent);
+      color: var(--accent-text);
+      border-color: transparent;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <span class="badge">静态托管已就绪</span>
+    <h1>RepFlow</h1>
+    <p>Web 看板正在开发中，当前页面为同源 HTTPS 占位页。</p>
+    <p>前端构建产物（<code>web/dist</code>）部署后将直接替换本页，并通过同源反向代理访问 <code>/api/v1</code> 接口。</p>
+    <div class="links">
+      <a class="primary" href="/docs">查看 API 文档</a>
+      <a href="/health">服务状态</a>
+    </div>
+  </main>
+</body>
+</html>

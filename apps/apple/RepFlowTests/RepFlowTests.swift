@@ -19,7 +19,7 @@ final class RepFlowTests: XCTestCase {
     }
 
     // 已发布的 id 和显示名进了历史记录和后端，改了旧记录会变成「未知动作」
-    func testPublishedExercisesUnchangedAndNewOnesManual() {
+    func testPublishedExercisesKeepTheirIdentifiersAndNames() {
         let published = [
             "dumbbell_curl": "哑铃弯举", "dumbbell_shoulder_press": "哑铃肩推",
             "dumbbell_squat": "持哑铃深蹲", "bench_press": "卧推", "deadlift": "硬拉",
@@ -27,9 +27,6 @@ final class RepFlowTests: XCTestCase {
         ]
         for (id, name) in published {
             XCTAssertEqual(ExerciseCatalog.exercise(id: id)?.displayName, name, id)
-        }
-        for exercise in ExerciseCatalog.all where published[exercise.id] == nil {
-            XCTAssertFalse(exercise.isAutoCounted, exercise.id)
         }
     }
 
@@ -49,6 +46,10 @@ final class RepFlowTests: XCTestCase {
         let sections = ExerciseCatalog.pickerSections
         XCTAssertEqual(sections.first?.title, "自动计次")
         XCTAssertTrue(sections.first?.exercises.allSatisfy(\.isAutoCounted) ?? false)
+        let trial = sections.first { $0.title == "试用计次" }
+        XCTAssertEqual(
+            Set(trial?.exercises.map(\.id) ?? []),
+            Set(AutomaticRepExercise.allCases.filter(\.isTrial).map(\.rawValue)))
         let listed = sections.flatMap(\.exercises).map(\.id)
         XCTAssertEqual(listed.sorted(), ExerciseCatalog.all.map(\.id).sorted())
     }

@@ -28,6 +28,13 @@ struct APIClient {
         _ = try await send("auth/logout", token: token)
     }
 
+    /// 修改当前账号密码；成功后保持当前 token 有效并撤销其他设备会话
+    func changePassword(current: String, new: String, token: String) async throws {
+        let payload = ChangePasswordPayload(currentPassword: current, newPassword: new)
+        _ = try await send(
+            "auth/password", token: token, body: try JSONEncoder().encode(payload))
+    }
+
     /// 请求体原样用上传任务里存的快照，不在发送时重新序列化
     func putWorkout(_ workoutID: UUID, body: Data, token: String) async throws -> WriteReceipt {
         try decode(
@@ -99,6 +106,16 @@ struct Credentials: Encodable {
     let password: String
 }
 
+private struct ChangePasswordPayload: Encodable {
+    let currentPassword: String
+    let newPassword: String
+
+    enum CodingKeys: String, CodingKey {
+        case currentPassword = "current_password"
+        case newPassword = "new_password"
+    }
+}
+
 /// 契约 AuthResult。`token_type` 恒为 Bearer、`expires_at` 客户端不用（过期由 401 发现），不解码。
 struct AuthResult: Decodable {
     let userID: UUID
@@ -144,18 +161,22 @@ enum APIError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unreachable:
-            return "无法连接服务器，请检查网络后重试"
+            return "网络不可用，请检查网络连接后重试"
         case .server(_, "INVALID_CREDENTIALS", _):
             return "用户名或密码错误"
         case .server(_, "USERNAME_TAKEN", _):
             return "用户名已被使用"
+        case .server(_, "AUTH_REQUIRED", _):
+            return "登录已失效，请重新登录"
         case .server(_, "INTERNAL_ERROR", _), .server(_, "SERVICE_UNAVAILABLE", _):
-            return "服务暂不可用，请稍后重试"
+            return "服务器暂时不可用，请稍后重试"
+        case .server(let status, _, _) where status >= 500:
+            return "服务器暂时不可用，请稍后重试"
         case .server(_, _, let message):
             // 契约保证 message 是可读中文且不含凭证，其余错误码直接展示
             return message
         case .badResponse(let status):
-            return "服务器响应异常（HTTP \(status)）"
+            return status >= 500 ? "服务器暂时不可用，请稍后重试" : "服务器响应异常，请稍后重试"
         case .undecodable:
             return "服务器响应异常，请稍后重试"
         }

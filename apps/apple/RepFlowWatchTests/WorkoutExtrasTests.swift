@@ -116,7 +116,7 @@ final class WorkoutExtrasTests: XCTestCase {
         let replay = CurlReplaySource()
         var times: [Double] = []
         let id = UUID()
-        let sampling = CurlSampling()
+        let sampling = RepSampling()
         sampling.reset(for: id)
         try await replay.play(
             waitUntil: { times.append($0) }, consume: { sampling.append($0, for: id) })
