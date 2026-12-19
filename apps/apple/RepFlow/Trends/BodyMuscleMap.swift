@@ -3,57 +3,83 @@ import SwiftUI
 /// 人体肌群图：正面、背面各一张。每块肌肉都有描边，没练到的只留描边，练到的按本期组数
 /// 分四档填 Volt，量越大越浓。整张卡片放在墨色卡里（`inkCard`），浅色模式下也能用 Volt。
 /// 人形和肌肉轮廓是本项目手绘的坐标（见 `BodyFigure`），不用任何外部图片素材。
+///
+/// `compact` 用在历史卡片上：只画两个人形，不要图例和说明，整体高约 120 pt。分档口径不变，
+/// 传进来的是单次训练时，就按这一次里练得最多的肌群分四档。
 struct BodyMuscleMap: View {
+    enum Style {
+        case full
+        case compact
+    }
+
     let workouts: [Workout]
+    var style: Style = .full
 
     var body: some View {
         let levels = Self.levels(of: TrainingStats.muscleLoad(of: workouts, metric: .sets))
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 12) {
-                figure("正面", parts: BodyFigure.frontRegions, levels: levels)
-                figure("背面", parts: BodyFigure.backRegions, levels: levels)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("人体肌群图")
-            .accessibilityValue(
-                MuscleGroup.allCases.map { "\($0.displayName) \(Self.levelName(levels[$0] ?? 0))" }
-                    .joined(separator: "，"))
-            legend
-            Text("按组数分档，主肌群计全量，次肌群计一半。")
-                .font(.footnote)
-                .foregroundStyle(Palette.text2)
+        let figures = HStack(alignment: .top, spacing: style == .full ? 12 : 4) {
+            figure("正面", parts: BodyFigure.frontRegions, levels: levels)
+            figure("背面", parts: BodyFigure.backRegions, levels: levels)
         }
-        .padding(16)
-        .inkCard()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("人体肌群图")
+        .accessibilityValue(
+            MuscleGroup.allCases.map { "\($0.displayName) \(Self.levelName(levels[$0] ?? 0))" }
+                .joined(separator: "，"))
+        switch style {
+        case .full:
+            VStack(alignment: .leading, spacing: 14) {
+                figures
+                legend
+                Text("按组数分档，主肌群计全量，次肌群计一半。")
+                    .font(.footnote)
+                    .foregroundStyle(Palette.text2)
+            }
+            .padding(16)
+            .inkCard()
+        case .compact:
+            figures
+                .frame(height: 104)
+                .padding(8)
+                .inkCard()
+        }
     }
 
+    @ViewBuilder
     private func figure(
         _ title: String, parts: [BodyFigure.Region], levels: [MuscleGroup: Int]
     ) -> some View {
-        VStack(spacing: 6) {
-            Canvas { context, size in
-                let scale = min(
-                    size.width / BodyFigure.size.width, size.height / BodyFigure.size.height)
-                let offsetX = (size.width - BodyFigure.size.width * scale) / 2
-                let transform = CGAffineTransform(translationX: offsetX, y: 0)
-                    .scaledBy(x: scale, y: scale)
-                context.stroke(
-                    BodyFigure.silhouettePath.applying(transform),
-                    with: .color(Self.lineColor), lineWidth: 1.2)
-                for region in parts {
-                    let path = region.path.applying(transform)
-                    let level = levels[region.muscle] ?? 0
-                    if level > 0 {
-                        context.fill(path, with: .color(Self.fill(level: level)))
-                    }
-                    context.stroke(path, with: .color(Self.lineColor), lineWidth: 1)
+        let canvas = Canvas { context, size in
+            let scale = min(
+                size.width / BodyFigure.size.width, size.height / BodyFigure.size.height)
+            let offsetX = (size.width - BodyFigure.size.width * scale) / 2
+            let transform = CGAffineTransform(translationX: offsetX, y: 0)
+                .scaledBy(x: scale, y: scale)
+            // 小图上线宽按比例收细，否则轮廓糊成一片
+            let lineScale = style == .full ? 1 : 0.6
+            context.stroke(
+                BodyFigure.silhouettePath.applying(transform),
+                with: .color(Self.lineColor), lineWidth: 1.2 * lineScale)
+            for region in parts {
+                let path = region.path.applying(transform)
+                let level = levels[region.muscle] ?? 0
+                if level > 0 {
+                    context.fill(path, with: .color(Self.fill(level: level)))
                 }
+                context.stroke(path, with: .color(Self.lineColor), lineWidth: lineScale)
             }
-            .aspectRatio(BodyFigure.size.width / BodyFigure.size.height, contentMode: .fit)
-            .frame(maxWidth: .infinity, maxHeight: 300)
-            Text(title)
-                .font(.footnote)
-                .foregroundStyle(Palette.text2)
+        }
+        .aspectRatio(BodyFigure.size.width / BodyFigure.size.height, contentMode: .fit)
+        switch style {
+        case .full:
+            VStack(spacing: 6) {
+                canvas.frame(maxWidth: .infinity, maxHeight: 300)
+                Text(title)
+                    .font(.footnote)
+                    .foregroundStyle(Palette.text2)
+            }
+        case .compact:
+            canvas
         }
     }
 

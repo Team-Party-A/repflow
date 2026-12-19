@@ -193,6 +193,54 @@ final class TrainingStatsTests: XCTestCase {
         XCTAssertEqual(volume[.arms], 200_000 + 60_000)
     }
 
+    // MARK: 单次训练的肌群图（#189）
+
+    /// 飞鸟 2 组 + 俯卧撑 1 组，都没填重量：肩、手臂、核心只作为次肌群出现
+    func testSingleWorkoutMuscleLoadWithSecondaryOnlyAndNoWeight() throws {
+        let single = try workout(
+            at: date(24),
+            [
+                set("dumbbell_fly", reps: 12), set("dumbbell_fly", reps: 12),
+                set("push_up", reps: 20),
+            ])
+
+        let sets = TrainingStats.muscleLoad(of: [single], metric: .sets)
+        XCTAssertEqual(sets[.chest], 3)
+        XCTAssertEqual(sets[.shoulders], 1.5)
+        XCTAssertEqual(sets[.arms], 0.5)
+        XCTAssertEqual(sets[.core], 0.5)
+        XCTAssertEqual(sets[.legs], 0)
+        // 没有重量时按组数着色不受影响，容量全为 0
+        XCTAssertEqual(
+            TrainingStats.muscleLoad(of: [single], metric: .volume).values.reduce(0, +), 0)
+
+        let levels = BodyMuscleMap.levels(of: sets)
+        XCTAssertEqual(levels[.chest], 4)
+        XCTAssertEqual(levels[.shoulders], 2)
+        XCTAssertEqual(levels[.arms], 1)
+        XCTAssertEqual(levels[.core], 1)
+        XCTAssertEqual(levels[.legs], 0)
+
+        let groups = TrainingStats.muscleGroups(of: single.sets.map(\.exerciseID))
+        XCTAssertEqual(groups.primary, [.chest])
+        XCTAssertEqual(groups.secondary, [.shoulders, .arms, .core])
+    }
+
+    /// 手臂在硬拉里是次肌群、在弯举里是主肌群：只算主要肌群，不重复列
+    func testMuscleGroupsPrimaryWinsOverSecondary() {
+        let groups = TrainingStats.muscleGroups(of: ["deadlift", "dumbbell_curl", "unknown_move"])
+        XCTAssertEqual(groups.primary, [.back, .arms, .legs])
+        XCTAssertEqual(groups.secondary, [.core])
+    }
+
+    func testEmptyWorkoutHasNoColoredMuscle() throws {
+        let empty = try workout(at: date(24), [])
+        let levels = BodyMuscleMap.levels(
+            of: TrainingStats.muscleLoad(of: [empty], metric: .sets))
+        XCTAssertTrue(levels.values.allSatisfy { $0 == 0 })
+        XCTAssertTrue(TrainingStats.muscleGroups(of: []).primary.isEmpty)
+    }
+
     // MARK: 单动作
 
     func testExerciseSummariesSortedBySetCount() throws {
