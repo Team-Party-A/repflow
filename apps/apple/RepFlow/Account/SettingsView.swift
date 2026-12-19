@@ -72,6 +72,26 @@ struct SettingsView: View {
                         .buttonStyle(SecondaryButtonStyle())
                     }
 
+                    Text("AI 助手")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Palette.text2)
+                        .padding(.leading, 4)
+                    NavigationLink {
+                        MCPGuideView(username: account.username)
+                    } label: {
+                        HStack {
+                            Label("接入 AI 助手（MCP）", systemImage: "sparkles")
+                                .foregroundStyle(Palette.text)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(Palette.text2)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
+                        .card()
+                    }
+
                     Text("账号安全")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(Palette.text2)
