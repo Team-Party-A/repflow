@@ -35,7 +35,7 @@ const catalog: Partial<Record<string, Exercise>> = {
     secondary: ["core"],
   },
   bench_press: {
-    name: "卧推",
+    name: "杠铃卧推",
     load: "含杠总重",
     primary: ["chest"],
     secondary: ["shoulders", "arms"],
