@@ -6,6 +6,7 @@
 - **今天、周目标与模板（#161）**。`TrainingWeek` 按周一划出本周，按训练开始日标记日历，累计已知结束时间落在本周的时长；本周尚未训练时可承接上周的连续周数。点日历入口切到训练列表。`WeeklyGoalSetting` 以分钟为单位，默认 120，按账号保存。今天页的模板按顺序展开为组草稿，确认后生成新训练。训练详情可反向另存为模板。
 - **动作库与趋势（#160）**。两端共用 `ExerciseCatalog` 的稳定动作键、重量口径和主次肌群。周/月统计按设备时区，在本地按训练开始时刻筛选。柱图支持时长、重量、组数、次数，平均值只计有训练的天。雷达的次数、组数、重量三种口径均按主肌群全量、次肌群一半分配；人体正背面按组数着色，单动作页展示历次组与最大重量。
 - **训练卡片与详情（#162、#163）**。`WorkoutCardSummary` 按本账号历史为各动作比较个人纪录，有正重量时比较重量，其余比较次数；须超过此前最佳才显示纪录。总训练量取各组克数乘最终次数，缺结束时间时卡片显示未知时长。详情逐组显示实测平均心率、逐次幅度与用时，Swift Charts 根据整次心率序列绘制时间曲线。上传快照只编码训练契约字段。
+- **实时跟练（#187）**。`ManualWorkoutView` 按动作分卡，表格内就地编辑重量和次数。`LiveWorkout` 保存各组的输入文字、模板计划值和勾选时刻，勾选时按 `SetInput` 校验；只有勾选过的组转成 `WorkoutSet`，勾选时刻写入只存手机的 `setEndedAt`。勾选后按「我的」页设置的默认时长（`RestSetting`，默认 90 秒，按账号保存）开始组间休息，只记结束时刻，前台倒计时结束时震动，后台由本地通知提醒。整份 `LiveWorkout` 每次改动都写成 Application Support 下的 JSON 草稿，回到今天页时提示继续；完成或放弃时删除。完成后的总结页复用 `WorkoutCardSummary.records` 展示刷新的个人纪录，并可另存为模板。
 - **记餐（#140）**。`NutritionDayView` 查询账号当天的餐次；`MealEditor` 处理拍照或选图、识别轮询、替换食材和克数核对。营养预览随草稿变化，确认保存才写饮食 API 并刷新当天合计。识别失败可重试或手动选食材。
 
 [本地模板](../../apps/apple/RepFlow/TrainingTemplate.swift) · [统计口径](../../apps/apple/RepFlow/Trends/TrainingStats.swift) · [接收处理](../../apps/apple/RepFlow/Watch/WatchInbox.swift) · [饮食请求](../../apps/apple/RepFlow/Nutrition/NutritionAPI.swift)。

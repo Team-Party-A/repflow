@@ -73,8 +73,12 @@ final class WorkoutStoreTests: XCTestCase {
 
     // #186：手机端完成训练要写结束时间，否则周目标和趋势时长永远是 0 分钟
     func testFinishedPhoneWorkoutKeepsEndTimeAndCountsTowardWeeklyMinutes() throws {
-        let startedAt = Date(timeIntervalSinceNow: -30 * 60)
-        let endedAt = Date()
+        // 固定 UTC 日历和周三中午的结束时刻，结果不随运行时刻变化
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let endedAt = try XCTUnwrap(
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 12)))
+        let startedAt = endedAt.addingTimeInterval(-30 * 60)
         try store(for: userA).create(
             startedAt: startedAt, endedAt: endedAt, timeZone: "Asia/Shanghai", origin: .phone,
             sets: [
@@ -93,9 +97,8 @@ final class WorkoutStoreTests: XCTestCase {
         XCTAssertTrue(body["ended_at"] is String)
 
         let week = TrainingWeek(
-            sessions: [(reloaded.startedAt, reloaded.endedAt)], now: endedAt, calendar: .current)
-        // 周一 0 点附近开练时只计本周那一段，所以只断言计入、不断言等于 30
-        XCTAssertGreaterThan(week.minutes, 0)
+            sessions: [(reloaded.startedAt, reloaded.endedAt)], now: endedAt, calendar: calendar)
+        XCTAssertEqual(week.minutes, 30)
     }
 
     // 修复前已经存在的手动训练不回填结束时间
