@@ -171,7 +171,7 @@ final class TrainingStatsTests: XCTestCase {
     // MARK: 肌群加权
 
     func testMuscleLoadPrimaryFullSecondaryHalf() throws {
-        // 卧推：主 胸；次 肩、手臂
+        // 杠铃卧推：主 胸；次 肩、手臂
         let bench = try workout(at: date(24), [set("bench_press", reps: 10, weight: 40000)])
         // 弯举：主 手臂；字典里没有的动作不计
         let curl = try workout(
