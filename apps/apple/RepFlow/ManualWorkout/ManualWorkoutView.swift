@@ -18,6 +18,7 @@ struct ManualWorkoutView: View {
     @State private var live: LiveWorkout
     @State private var expanded: Set<UUID> = []
     @State private var setErrors: [UUID: String] = [:]
+    @State private var scrollTarget: UUID?
     @State private var isPickingExercises = false
     @State private var isConfirmingDiscard = false
     @State private var isResolvingUnfinished = false
@@ -43,12 +44,23 @@ struct ManualWorkoutView: View {
         NavigationStack {
             if let saved {
                 LiveWorkoutSummaryView(
-                    userID: userID, workout: saved, drafts: live.completedDrafts()
+                    userID: userID, workout: saved,
+                    drafts: saved.orderedSets.map {
+                        DraftSet(
+                            exerciseID: $0.exerciseID, reps: $0.finalRepCount,
+                            weightGrams: $0.weightGrams)
+                    }
                 ) {
                     dismiss()
                 }
             } else {
-                session
+                ScrollViewReader { proxy in
+                    session.onChange(of: scrollTarget) { _, setID in
+                        guard let setID else { return }
+                        withAnimation { proxy.scrollTo(setID, anchor: .center) }
+                        scrollTarget = nil
+                    }
+                }
             }
         }
         .interactiveDismissDisabled(saved == nil && !live.isEmpty)
@@ -331,6 +343,8 @@ struct ManualWorkoutView: View {
 
     private func requestFinish() {
         focus = nil
+        // 先校验再问怎么处理未完成的组，免得丢弃之后才发现保存不了
+        guard validCompletedSets() != nil else { return }
         if live.doneCount < live.totalCount {
             isResolvingUnfinished = true
         } else {
@@ -347,9 +361,20 @@ struct ManualWorkoutView: View {
         }
     }
 
+    /// 已勾选的组有不合法的就返回 nil，并展开卡片、滚到那一行显示原因；草稿保持不变
+    private func validCompletedSets() -> [WorkoutSet]? {
+        do throws(LiveWorkout.InvalidSet) {
+            return try live.completedSets()
+        } catch {
+            expanded.insert(error.exerciseID)
+            setErrors[error.setID] = error.reason.message
+            scrollTarget = error.setID
+            return nil
+        }
+    }
+
     private func save() {
-        let sets = live.completedSets()
-        guard !sets.isEmpty else { return }
+        guard let sets = validCompletedSets(), !sets.isEmpty else { return }
         do {
             // 点「完成训练」就是真实的结束时刻；周目标和趋势时长都按 endedAt - startedAt 统计
             saved = try WorkoutStore(context: modelContext, userID: userID).create(

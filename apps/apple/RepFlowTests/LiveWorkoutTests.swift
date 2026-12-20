@@ -36,7 +36,7 @@ final class LiveWorkoutTests: XCTestCase {
         live.exercises[1].sets[0].repsText = "12"
         XCTAssertTrue(try live.toggle(live.exercises[1].sets[0].id, at: checkedAt + 60))
 
-        let saved = live.completedSets()
+        let saved = try live.completedSets()
         XCTAssertEqual(saved.map(\.exerciseID), ["bench_press", "pull_up"])
         XCTAssertEqual(saved.map(\.finalRepCount), [8, 12])
         XCTAssertEqual(saved.map(\.weightGrams), [60_000, nil])
@@ -45,7 +45,7 @@ final class LiveWorkoutTests: XCTestCase {
 
         // 再点一次就取消完成，不再保存
         XCTAssertFalse(try live.toggle(first))
-        XCTAssertEqual(live.completedSets().count, 1)
+        XCTAssertEqual(try live.completedSets().count, 1)
     }
 
     func testInvalidSetCannotBeChecked() {
@@ -63,12 +63,45 @@ final class LiveWorkoutTests: XCTestCase {
         XCTAssertEqual(live.doneCount, 0)
     }
 
+    func testCheckedSetEditedToInvalidBlocksSavingUntilCorrected() throws {
+        var live = planned()
+        let card = live.exercises[0]
+        let checkedAt = start.addingTimeInterval(120)
+        try live.toggle(card.sets[0].id, at: checkedAt)
+        try live.toggle(card.sets[1].id, at: checkedAt + 60)
+
+        live.exercises[0].sets[0].repsText = "0"
+        XCTAssertEqual(live.doneCount, 2)
+        XCTAssertThrowsError(try live.completedSets()) {
+            XCTAssertEqual(
+                $0 as? LiveWorkout.InvalidSet,
+                .init(exerciseID: card.id, setID: card.sets[0].id, reason: .invalidReps))
+        }
+
+        // 两组都不合法时同样报错，不能当成没有可保存的组
+        live.exercises[0].sets[1].weightText = "1001"
+        XCTAssertThrowsError(try live.completedSets())
+
+        live.exercises[0].sets[0].repsText = "6"
+        XCTAssertThrowsError(try live.completedSets()) {
+            XCTAssertEqual(
+                $0 as? LiveWorkout.InvalidSet,
+                .init(exerciseID: card.id, setID: card.sets[1].id, reason: .weightTooLarge))
+        }
+
+        live.exercises[0].sets[1].weightText = "62.5"
+        let saved = try live.completedSets()
+        XCTAssertEqual(saved.map(\.finalRepCount), [6, 8])
+        XCTAssertEqual(saved.map(\.weightGrams), [60_000, 62_500])
+        XCTAssertEqual(saved.map(\.setEndedAt), [checkedAt, checkedAt + 60])
+    }
+
     func testUnfinishedSetsCanBeMarkedDoneOrDiscarded() throws {
         var markAll = planned()
         try markAll.toggle(markAll.exercises[0].sets[0].id)
         try markAll.resolveUnfinished(.markAllDone, at: start + 600)
         XCTAssertEqual(markAll.doneCount, 3)
-        XCTAssertEqual(markAll.completedSets().count, 3)
+        XCTAssertEqual(try markAll.completedSets().count, 3)
 
         var discard = planned()
         try discard.toggle(discard.exercises[0].sets[0].id)
@@ -76,7 +109,7 @@ final class LiveWorkoutTests: XCTestCase {
         // 引体一组都没做，整张卡片一起丢掉
         XCTAssertEqual(discard.exercises.map(\.exerciseID), ["bench_press"])
         XCTAssertEqual(discard.totalCount, 1)
-        XCTAssertEqual(discard.completedSets().count, 1)
+        XCTAssertEqual(try discard.completedSets().count, 1)
     }
 
     func testMarkAllDoneLeavesEverythingUnchangedWhenAnySetIsInvalid() throws {
@@ -166,7 +199,7 @@ final class LiveWorkoutTests: XCTestCase {
         try live.resolveUnfinished(.markAllDone)
         let saved = try store.create(
             startedAt: start, endedAt: start + 45 * 60, timeZone: "UTC", origin: .phone,
-            sets: live.completedSets())
+            sets: try live.completedSets())
 
         XCTAssertEqual(
             LiveWorkoutSummary(workout: saved),

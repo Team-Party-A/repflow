@@ -59,6 +59,13 @@ struct LiveWorkout: Equatable, Codable {
         case discardUnfinished
     }
 
+    /// 已勾选但输入不合法的组；exerciseID 是卡片的 id，页面据此展开卡片并定位到该行
+    struct InvalidSet: Error, Equatable {
+        let exerciseID: UUID
+        let setID: UUID
+        let reason: SetInput.ValidationError
+    }
+
     init(startedAt: Date = Date(), exercises: [LiveExercise] = []) {
         self.startedAt = startedAt
         self.exercises = exercises
@@ -162,29 +169,27 @@ struct LiveWorkout: Equatable, Codable {
         }
     }
 
-    /// 只有勾选过的组会保存和上传，按卡片和组的顺序排
-    func completedSets() -> [WorkoutSet] {
-        exercises.flatMap { exercise in
-            exercise.sets.compactMap { set -> WorkoutSet? in
-                guard let doneAt = set.doneAt,
-                    let draft = try? set.parsed(exerciseID: exercise.exerciseID)
-                else { return nil }
+    /// 只有勾选过的组会保存和上传，按卡片和组的顺序排。勾选后还能改输入框，
+    /// 所以这里重新校验；有不合法的就抛出第一处，不能悄悄漏掉
+    func completedSets() throws(InvalidSet) -> [WorkoutSet] {
+        var completed: [WorkoutSet] = []
+        for exercise in exercises {
+            for set in exercise.sets {
+                guard let doneAt = set.doneAt else { continue }
+                let draft: DraftSet
+                do throws(SetInput.ValidationError) {
+                    draft = try set.parsed(exerciseID: exercise.exerciseID)
+                } catch {
+                    throw InvalidSet(exerciseID: exercise.id, setID: set.id, reason: error)
+                }
                 let saved = WorkoutSet(
                     position: 0, exerciseID: draft.exerciseID, finalRepCount: draft.reps,
                     recordSource: .manual, weightGrams: draft.weightGrams)
                 saved.setEndedAt = doneAt
-                return saved
+                completed.append(saved)
             }
         }
-    }
-
-    /// 已完成的组，供「另存为模板」
-    func completedDrafts() -> [DraftSet] {
-        exercises.flatMap { exercise in
-            exercise.sets.filter(\.isDone).compactMap {
-                try? $0.parsed(exerciseID: exercise.exerciseID)
-            }
-        }
+        return completed
     }
 
     mutating func startRest(seconds: Int, at now: Date = Date()) {
