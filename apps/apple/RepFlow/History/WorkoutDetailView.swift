@@ -82,6 +82,10 @@ struct WorkoutDetailView: View {
                         .foregroundStyle(Palette.text)
                 }
                 WorkoutHeartSection(workout: workout)
+                if !workout.sets.isEmpty {
+                    BodyMuscleMap(workouts: [workout])
+                    muscleNames(of: workout)
+                }
                 Button("另存为模板") { savingTemplate = true }
                     .buttonStyle(SecondaryButtonStyle())
                     .opacity(workout.sets.isEmpty ? 0.35 : 1)
@@ -125,6 +129,30 @@ struct WorkoutDetailView: View {
         } message: {
             Text(deletionExplanation(for: workout))
         }
+    }
+
+    private func muscleNames(of workout: Workout) -> some View {
+        let groups = TrainingStats.muscleGroups(of: workout.sets.map(\.exerciseID))
+        let names = { (muscles: [MuscleGroup]) in
+            muscles.isEmpty ? "—" : muscles.map(\.displayName).joined(separator: "、")
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            muscleRow("主要肌群", names(groups.primary))
+            muscleRow("次要肌群", names(groups.secondary))
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+    }
+
+    private func muscleRow(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(label).font(.subheadline).foregroundStyle(Palette.text2)
+            Spacer(minLength: 12)
+            Text(value).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
+                .multilineTextAlignment(.trailing)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: 同步状态

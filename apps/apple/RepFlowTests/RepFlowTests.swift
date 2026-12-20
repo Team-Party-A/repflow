@@ -22,7 +22,7 @@ final class RepFlowTests: XCTestCase {
     func testPublishedExercisesKeepTheirIdentifiersAndNames() {
         let published = [
             "dumbbell_curl": "哑铃弯举", "dumbbell_shoulder_press": "哑铃肩推",
-            "dumbbell_squat": "持哑铃深蹲", "bench_press": "卧推", "deadlift": "硬拉",
+            "dumbbell_squat": "持哑铃深蹲", "bench_press": "杠铃卧推", "deadlift": "硬拉",
             "pull_up": "引体向上", "push_up": "俯卧撑",
         ]
         for (id, name) in published {

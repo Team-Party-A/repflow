@@ -34,6 +34,8 @@ struct TodayView: View {
                             progress(now: now)
                         }
                     }
+                    Button("开始训练") { recording = Recording(workout: LiveWorkout()) }
+                        .buttonStyle(PrimaryButtonStyle())
                     NutritionDayView(userID: userID)
                     TemplateShelf(userID: userID) {
                         recording = Recording(workout: LiveWorkout(planned: $0))
@@ -53,8 +55,6 @@ struct TodayView: View {
                             }.frame(maxWidth: .infinity, alignment: .leading).padding().card()
                         }.buttonStyle(.plain)
                     }
-                    Button("开始训练") { recording = Recording(workout: LiveWorkout()) }
-                        .buttonStyle(PrimaryButtonStyle())
                 }.padding(.horizontal, 20).padding(.bottom)
             }
             .pageBackground()
@@ -175,6 +175,12 @@ private struct TemplateShelf: View {
         _templates = Query(filter: TrainingTemplate.owned(by: userID), sort: \TrainingTemplate.name)
     }
 
+    private func primaryMuscles(of exerciseIDs: [String]) -> String {
+        let primary = TrainingStats.muscleGroups(of: exerciseIDs).primary
+        return primary.isEmpty
+            ? "主要肌群 —" : "主要肌群 " + primary.map(\.displayName).joined(separator: "、")
+    }
+
     var body: some View {
         VStack(alignment: .leading) {
             HStack {
@@ -209,11 +215,16 @@ private struct TemplateShelf: View {
                             } label: {
                                 VStack(alignment: .leading) {
                                     Text(template.name).font(.headline)
-                                    Text("\(names.count) 个动作").font(.caption)
+                                    Text(
+                                        "\(names.count) 个动作 · \(targets.reduce(0) { $0 + $1.sets }) 组"
+                                    )
+                                    .font(.caption)
+                                    Text(primaryMuscles(of: names))
+                                        .font(.caption.weight(.semibold)).lineLimit(1)
                                     Text(
                                         names.prefix(2).map(ExerciseName.of).joined(separator: "、")
                                     )
-                                    .font(.caption).lineLimit(2)
+                                    .font(.caption).foregroundStyle(Palette.text2).lineLimit(2)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                             }.buttonStyle(.plain)
                         }.padding().frame(width: 175).card()

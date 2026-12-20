@@ -40,7 +40,7 @@ enum ExerciseCatalog {
             id: "dumbbell_squat", displayName: "持哑铃深蹲",
             load: .perDumbbell, primaryMuscles: [.legs], secondaryMuscles: [.core]),
         Exercise(
-            id: "bench_press", displayName: "卧推", load: .barbellTotal,
+            id: "bench_press", displayName: "杠铃卧推", load: .barbellTotal,
             primaryMuscles: [.chest], secondaryMuscles: [.shoulders, .arms]),
         Exercise(
             id: "deadlift", displayName: "硬拉", load: .barbellTotal,

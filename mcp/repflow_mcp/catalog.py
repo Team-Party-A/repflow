@@ -36,7 +36,9 @@ EXERCISES = (
         "dumbbell_shoulder_press", "哑铃肩推", "per_dumbbell", ("shoulders",), ("arms",)
     ),
     Exercise("dumbbell_squat", "持哑铃深蹲", "per_dumbbell", ("legs",), ("core",)),
-    Exercise("bench_press", "卧推", "barbell_total", ("chest",), ("shoulders", "arms")),
+    Exercise(
+        "bench_press", "杠铃卧推", "barbell_total", ("chest",), ("shoulders", "arms")
+    ),
     Exercise("deadlift", "硬拉", "barbell_total", ("back", "legs"), ("core", "arms")),
     Exercise(
         "pull_up", "引体向上", "added_to_bodyweight", ("back",), ("arms", "shoulders")

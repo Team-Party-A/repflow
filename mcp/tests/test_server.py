@@ -57,7 +57,7 @@ def test_list_exercises():
     result = server.list_exercises()
     assert len(result["exercises"]) == 34
     bench = next(e for e in result["exercises"] if e["exercise_id"] == "bench_press")
-    assert bench["name"] == "卧推" and bench["primary_muscles"] == ["chest"]
+    assert bench["name"] == "杠铃卧推" and bench["primary_muscles"] == ["chest"]
     pulldown = next(
         e for e in result["exercises"] if e["exercise_id"] == "lat_pulldown"
     )
@@ -105,7 +105,7 @@ def test_list_workouts_pages_through_and_converts_bounds(workouts):
     assert older["set_count"] == 2
     assert older["total_reps"] == 18
     assert older["total_volume_kg"] == 480
-    assert older["exercises"] == ["卧推", "引体向上"]
+    assert older["exercises"] == ["杠铃卧推", "引体向上"]
     requests = workouts.calls("GET", "/workouts")
     assert len(requests) == 2
     assert requests[0].url.params["started_from"] == "2026-11-30T16:00:00Z"
@@ -125,7 +125,7 @@ def test_get_workout_finds_workout_on_later_page(workouts):
         {
             "index": 1,
             "exercise_id": "bench_press",
-            "exercise_name": "卧推",
+            "exercise_name": "杠铃卧推",
             "reps": 8,
             "weight_kg": 60,
             "source": "automatic",
@@ -271,7 +271,7 @@ def test_create_get_list_roundtrip_sends_integer_grams(backend):
 
     assert created["targets"][0] == {
         "exercise_id": "bench_press",
-        "exercise_name": "卧推",
+        "exercise_name": "杠铃卧推",
         "sets": 4,
         "reps": 8,
         "weight_kg": 62.5,

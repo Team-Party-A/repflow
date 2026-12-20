@@ -183,6 +183,20 @@ enum TrainingStats {
         return load
     }
 
+    /// 这些动作练到的肌群，按 `MuscleGroup.allCases` 排序。某个肌群只要是其中一个动作的
+    /// 主肌群就算主要肌群，不再重复列进次要肌群；字典里没有的动作不计
+    static func muscleGroups(of exerciseIDs: [String]) -> (
+        primary: [MuscleGroup], secondary: [MuscleGroup]
+    ) {
+        let exercises = exerciseIDs.compactMap(ExerciseCatalog.exercise(id:))
+        let primary = Set(exercises.flatMap(\.primaryMuscles))
+        let secondary = Set(exercises.flatMap(\.secondaryMuscles)).subtracting(primary)
+        return (
+            MuscleGroup.allCases.filter(primary.contains),
+            MuscleGroup.allCases.filter(secondary.contains)
+        )
+    }
+
     /// 本期练过的动作，按组数降序；组数相同按总次数降序，再按 exercise_id 保证顺序稳定
     static func exerciseSummaries(of workouts: [Workout]) -> [ExerciseSummary] {
         var sets: [String: Int] = [:]

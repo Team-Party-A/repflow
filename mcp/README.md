@@ -41,25 +41,11 @@
 
 缺少必填项时，工具会返回说明缺哪个变量的中文错误，不会崩溃。
 
-## 本地运行与测试
-
-需要 [uv](https://docs.astral.sh/uv/)，Python 版本与 backend 一致（3.14）。
-
-```bash
-cd mcp
-uv sync
-
-# 直接运行（stdio，通常由 Agent 拉起，不需要手动运行）
-REPFLOW_API_BASE_URL=https://<后端域名> REPFLOW_USERNAME=<用户名> REPFLOW_PASSWORD=<密码> \
-  uv run repflow-mcp
-
-# 检查与测试（测试用 httpx.MockTransport 模拟后端，不联网）
-uv run ruff format --check . && uv run ruff check . && uv run pytest
-```
-
 ## 接入 Agent
 
-下面的 `<仓库路径>` 是本仓库在你电脑上的路径，`<后端域名>`、`<用户名>`、`<密码>` 换成你自己的。
+不需要克隆仓库，只要电脑上装了 [uv](https://docs.astral.sh/uv/)。下面的配置用 `uvx` 直接从 GitHub 拉取并运行本目录，第一次启动时自动安装（包括 Python 3.14），之后走本地缓存。
+
+RepFlow iPhone App 的「我的 → 接入 AI 助手（MCP）」里有已填好后端地址和用户名的同款配置，可以直接复制。手动填写时，把 `<后端域名>`、`<用户名>`、`<密码>` 换成你自己的。
 
 ### Claude Code
 
@@ -67,20 +53,20 @@ uv run ruff format --check . && uv run ruff check . && uv run pytest
 claude mcp add repflow \
   -e REPFLOW_API_BASE_URL=https://<后端域名> \
   -e REPFLOW_USERNAME=<用户名> \
-  -e REPFLOW_PASSWORD=<密码> \
-  -- uv --directory <仓库路径>/mcp run repflow-mcp
+  -e REPFLOW_PASSWORD='<密码>' \
+  -- uvx --from "git+https://github.com/Team-Party-A/repflow#subdirectory=mcp" repflow-mcp
 ```
 
 ### Claude Desktop
 
-编辑 `claude_desktop_config.json`（macOS 在 `~/Library/Application Support/Claude/`），加入后重启 Claude Desktop。如果提示找不到 `uv`，把 `command` 改成 `uv` 的绝对路径（`which uv` 可查）。
+编辑 `claude_desktop_config.json`（macOS 在 `~/Library/Application Support/Claude/`），加入后重启 Claude Desktop。如果提示找不到 `uvx`，把 `command` 改成 `uvx` 的绝对路径（`which uvx` 可查）。
 
 ```json
 {
   "mcpServers": {
     "repflow": {
-      "command": "uv",
-      "args": ["--directory", "<仓库路径>/mcp", "run", "repflow-mcp"],
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/Team-Party-A/repflow#subdirectory=mcp", "repflow-mcp"],
       "env": {
         "REPFLOW_API_BASE_URL": "https://<后端域名>",
         "REPFLOW_USERNAME": "<用户名>",
@@ -97,8 +83,8 @@ claude mcp add repflow \
 
 ```toml
 [mcp_servers.repflow]
-command = "uv"
-args = ["--directory", "<仓库路径>/mcp", "run", "repflow-mcp"]
+command = "uvx"
+args = ["--from", "git+https://github.com/Team-Party-A/repflow#subdirectory=mcp", "repflow-mcp"]
 
 [mcp_servers.repflow.env]
 REPFLOW_API_BASE_URL = "https://<后端域名>"
@@ -106,4 +92,39 @@ REPFLOW_USERNAME = "<用户名>"
 REPFLOW_PASSWORD = "<密码>"
 ```
 
-配置文件里有明文密码，注意不要提交到任何仓库。
+配置文件里有明文密码，不要提交到任何仓库，也不要发给别人。
+
+`uvx` 默认跑的是仓库默认分支（`dev`）的最新代码，并会缓存已安装的版本；想更新到最新时，在命令里 `uvx` 后面加 `--refresh` 跑一次。
+
+## 已知限制
+
+- 凭据以明文写在本机的 Agent 配置文件里（上面三种配置的 `env`），任何能读这个文件的程序都能拿到你的密码。
+- 只支持本地 stdio 接入，Agent 必须运行在装了 uv 的电脑上。远程接入（HTTP 形式的 MCP 服务 + OAuth 登录，手机端或网页版 Agent 也能用）列为后续工作。
+
+## 开发者说明：从克隆的仓库运行
+
+改 MCP 代码时，用本地仓库代替上面的 `uvx`。需要 [uv](https://docs.astral.sh/uv/)，Python 版本与 backend 一致（3.14）。
+
+```bash
+cd mcp
+uv sync
+
+# 直接运行（stdio，通常由 Agent 拉起，不需要手动运行）
+REPFLOW_API_BASE_URL=https://<后端域名> REPFLOW_USERNAME=<用户名> REPFLOW_PASSWORD=<密码> \
+  uv run repflow-mcp
+
+# 检查与测试（测试用 httpx.MockTransport 模拟后端，不联网）
+uv run ruff format --check . && uv run ruff check . && uv run pytest
+```
+
+接入 Agent 时，把上面配置里的 `uvx --from "git+…#subdirectory=mcp" repflow-mcp` 换成 `uv --directory <仓库路径>/mcp run repflow-mcp`。例如 Claude Code：
+
+```bash
+claude mcp add repflow \
+  -e REPFLOW_API_BASE_URL=https://<后端域名> \
+  -e REPFLOW_USERNAME=<用户名> \
+  -e REPFLOW_PASSWORD='<密码>' \
+  -- uv --directory <仓库路径>/mcp run repflow-mcp
+```
+
+Claude Desktop 和 Codex 对应改成 `"command": "uv"`、`"args": ["--directory", "<仓库路径>/mcp", "run", "repflow-mcp"]`。
