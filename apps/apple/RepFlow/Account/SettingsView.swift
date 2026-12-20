@@ -50,6 +50,7 @@ struct SettingsView: View {
                     .card()
 
                     WeeklyGoalSetting(userID: account.userID)
+                    RestSetting(userID: account.userID)
                     Text("同步")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(Palette.text2)

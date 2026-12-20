@@ -7,10 +7,11 @@ struct TodayView: View {
     @Query private var workouts: [Workout]
     @AppStorage private var goal: Int
     @State private var recording: Recording?
+    @State private var unfinished: LiveWorkout?
 
     private struct Recording: Identifiable {
         let id = UUID()
-        let sets: [DraftSet]
+        let workout: LiveWorkout
     }
 
     init(userID: UUID, openTraining: @escaping () -> Void) {
@@ -33,10 +34,12 @@ struct TodayView: View {
                             progress(now: now)
                         }
                     }
-                    Button("开始训练") { recording = Recording(sets: []) }
+                    Button("开始训练") { recording = Recording(workout: LiveWorkout()) }
                         .buttonStyle(PrimaryButtonStyle())
                     NutritionDayView(userID: userID)
-                    TemplateShelf(userID: userID) { recording = Recording(sets: $0) }
+                    TemplateShelf(userID: userID) {
+                        recording = Recording(workout: LiveWorkout(planned: $0))
+                    }
                     if let latest = workouts.first {
                         NavigationLink {
                             WorkoutDetailView(userID: userID, workoutID: latest.workoutID)
@@ -57,7 +60,26 @@ struct TodayView: View {
             .pageBackground()
             .navigationTitle("今天")
             .sheet(item: $recording) { draft in
-                ManualWorkoutView(userID: userID, initialSets: draft.sets)
+                ManualWorkoutView(userID: userID, workout: draft.workout)
+            }
+            // 上次训练没完成就被杀掉或切走了：回到今天页时提示接着练
+            .onAppear {
+                if recording == nil { unfinished = LiveWorkoutDraftStore(userID: userID).load() }
+            }
+            .alert(
+                "继续上次的训练？",
+                isPresented: Binding(
+                    get: { unfinished != nil }, set: { if !$0 { unfinished = nil } }),
+                presenting: unfinished
+            ) { workout in
+                Button("继续") { recording = Recording(workout: workout) }
+                Button("放弃", role: .destructive) {
+                    LiveWorkoutDraftStore(userID: userID).clear()
+                }
+            } message: { workout in
+                Text(
+                    "\(workout.startedAt.formatted(date: .omitted, time: .shortened)) 开始，已完成 \(workout.doneCount) / \(workout.totalCount) 组。"
+                )
             }
         }
     }
