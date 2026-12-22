@@ -46,7 +46,7 @@ enum WorkoutCardSummary {
     }
 
     static func title(for workout: Workout) -> String {
-        let counts = Dictionary(grouping: workout.sets, by: \.exerciseID).mapValues(\.count)
+        let counts = Dictionary(grouping: workout.workingSets, by: \.exerciseID).mapValues(\.count)
         let ranked = workout.exerciseIDs.enumerated().sorted {
             let leftCount = counts[$0.element, default: 0]
             let rightCount = counts[$1.element, default: 0]
@@ -67,7 +67,7 @@ enum WorkoutCardSummary {
                 simultaneousBest.removeAll(keepingCapacity: true)
                 start = workout.startedAt
             }
-            let candidates = workout.orderedSets.map { set in
+            let candidates = workout.workingSets.map { set in
                 if let weight = set.weightGrams, weight > 0 {
                     return WorkoutRecord(exerciseID: set.exerciseID, kind: .weight, value: weight)
                 }
@@ -97,15 +97,16 @@ struct WorkoutCardStats: View {
     var stacked = false
 
     var body: some View {
+        let sets = workout.workingSets
         let finished = workout.endedAt.map { max(0, $0.timeIntervalSince(workout.startedAt)) }
         let volume =
-            workout.sets.contains { $0.weightGrams != nil }
-            ? "\(SetInput.weightText(grams: workout.sets.reduce(0) { $0 + TrainingStats.volumeGrams(of: $1) })) kg"
+            sets.contains { $0.weightGrams != nil }
+            ? "\(SetInput.weightText(grams: sets.reduce(0) { $0 + TrainingStats.volumeGrams(of: $1) })) kg"
             : "—"
         let items = [
             ("时长", finished.map { "\(Int(($0 / 60).rounded())) 分钟" } ?? "—"),
             ("总重量", volume),
-            ("总次数", workout.sets.isEmpty ? "—" : "\(workout.totalReps) 次"),
+            ("总次数", sets.isEmpty ? "—" : "\(workout.totalReps) 次"),
         ]
         let layout =
             stacked

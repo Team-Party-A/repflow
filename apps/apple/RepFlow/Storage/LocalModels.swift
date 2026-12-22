@@ -42,6 +42,9 @@ final class Workout {
     var maximumHeartRate: Int?
     var activeEnergyKcal: Int?
     var heartRateSeries: Data?
+    /// 备注和主观强度（1–10）只存手机，不上传，改它们也不推进 revision
+    var note: String?
+    var effort: Int?
     /// 手表结束消息已处理过；之后重复的结束消息不能覆盖手机上的编辑
     var endHandoffReceived: Bool
     @Relationship(deleteRule: .cascade, inverse: \WorkoutSet.workout)
@@ -79,6 +82,11 @@ final class Workout {
     var orderedSets: [WorkoutSet] {
         sets.sorted { $0.position < $1.position }
     }
+
+    /// 正式组。组数、次数、总重量和个人纪录都只算它们，热身组只展示
+    var workingSets: [WorkoutSet] {
+        orderedSets.filter { !$0.isWarmup }
+    }
 }
 
 @Model
@@ -97,6 +105,8 @@ final class WorkoutSet {
     // 以下只存手机
     var setStartedAt: Date?
     var setEndedAt: Date?
+    /// 契约里没有这个字段，热身组照常作为一组上传。声明处给默认值，旧库才能轻量迁移
+    var isWarmup: Bool = false
     /// 手表首次发来时的序号；position 可被编辑，这个不变
     var watchSetIndex: Int?
     /// 可选 Data 允许旧 SwiftData 记录按轻量迁移读取。
