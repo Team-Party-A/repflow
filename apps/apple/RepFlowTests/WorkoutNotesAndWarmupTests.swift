@@ -56,6 +56,47 @@ final class WorkoutNotesAndWarmupTests: XCTestCase {
         XCTAssertNil(LiveWorkout.previousText(live.previousSets(of: "deadlift", in: history)))
     }
 
+    // 恢复旧草稿时，草稿开始之后的训练不算「上次」
+    func testPreviousIgnoresWorkoutsAtOrAfterStart() throws {
+        try create(daysAgo: 1, [set(8, 45)])
+        try create(daysAgo: 0, [set(8, 60)])
+        try create(daysAgo: -1.0 / 24, [set(8, 75)])
+        let history = try store.workouts()
+
+        var live = LiveWorkout(startedAt: start)
+        live.addExercises(["bench_press"], history: history)
+        XCTAssertEqual(live.previousTexts(in: history), ["bench_press": "上次 8×45 kg"])
+        XCTAssertEqual(live.exercises[0].sets.map(\.weightText), ["45"])
+    }
+
+    // 开练后历史才到或被修改：动作列表没变也要刷新，且不动用户已填的重量
+    func testPreviousRefreshesWhenHistoryArrivesLateOrChanges() throws {
+        var live = LiveWorkout(startedAt: start)
+        live.addExercises(["bench_press"], history: [])
+        live.exercises[0].sets[0].weightText = "50"
+        let before = live
+        let emptyKey = live.previousKey(in: [])
+        XCTAssertEqual(live.previousTexts(in: []), [:])
+
+        let late = try create(daysAgo: 1, [set(8, 45)])
+        let arrivedKey = live.previousKey(in: try store.workouts())
+        XCTAssertNotEqual(arrivedKey, emptyKey)
+        XCTAssertEqual(
+            live.previousTexts(in: try store.workouts()), ["bench_press": "上次 8×45 kg"])
+
+        try store.updateSet(
+            late.sets[0], in: late,
+            to: DraftSet(exerciseID: "bench_press", reps: 6, weightGrams: 45_000))
+        XCTAssertNotEqual(live.previousKey(in: try store.workouts()), arrivedKey)
+        XCTAssertEqual(
+            live.previousTexts(in: try store.workouts()), ["bench_press": "上次 6×45 kg"])
+
+        try store.delete(late)
+        XCTAssertEqual(live.previousKey(in: try store.workouts()), emptyKey)
+        XCTAssertEqual(live.previousTexts(in: try store.workouts()), [:])
+        XCTAssertEqual(live, before)
+    }
+
     func testPreviousTextWithoutWeight() {
         XCTAssertEqual(LiveWorkout.previousText([set(12, nil), set(10, 0)]), "上次 12 · 10 次")
         XCTAssertEqual(LiveWorkout.previousText([set(8, 45), set(6, nil)]), "上次 8×45 · 6×— kg")
@@ -97,6 +138,19 @@ final class WorkoutNotesAndWarmupTests: XCTestCase {
 
         let records = WorkoutCardSummary.records(for: try store.workouts(), userID: userID)
         XCTAssertEqual(records[workout.workoutID], [])
+    }
+
+    func testWarmupOnlyExerciseStaysListedWithZeroSets() throws {
+        let workout = try create(
+            daysAgo: 0,
+            [set(10, 20, warmup: true), set(12, nil, exerciseID: "pull_up")])
+        XCTAssertEqual(
+            TrainingStats.exerciseSummaries(of: [workout]),
+            [
+                ExerciseSummary(exerciseID: "pull_up", setCount: 1, totalReps: 12),
+                ExerciseSummary(exerciseID: "bench_press", setCount: 0, totalReps: 0),
+            ])
+        XCTAssertEqual(TrainingStats.sessions(of: "bench_press", in: [workout]).count, 1)
     }
 
     func testWarmupIsUploadedAsOrdinarySet() throws {

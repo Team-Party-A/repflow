@@ -200,13 +200,14 @@ enum TrainingStats {
         )
     }
 
-    /// 本期练过的动作，按组数降序；组数相同按总次数降序，再按 exercise_id 保证顺序稳定
+    /// 本期练过的动作，组数和次数只算正式组；只做过热身组的动作也列出（组数为 0），
+    /// 否则进不了它的历史。按组数降序；组数相同按总次数降序，再按 exercise_id 保证顺序稳定
     static func exerciseSummaries(of workouts: [Workout]) -> [ExerciseSummary] {
         var sets: [String: Int] = [:]
         var reps: [String: Int] = [:]
-        for set in workouts.flatMap(\.workingSets) {
-            sets[set.exerciseID, default: 0] += 1
-            reps[set.exerciseID, default: 0] += set.finalRepCount
+        for set in workouts.flatMap(\.sets) {
+            sets[set.exerciseID, default: 0] += set.isWarmup ? 0 : 1
+            reps[set.exerciseID, default: 0] += set.isWarmup ? 0 : set.finalRepCount
         }
         return sets.map { id, count in
             ExerciseSummary(exerciseID: id, setCount: count, totalReps: reps[id] ?? 0)

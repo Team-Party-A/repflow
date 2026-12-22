@@ -148,15 +148,40 @@ struct LiveWorkout: Equatable, Codable {
         }
     }
 
-    /// 上次成绩：最近一次练过这个动作的训练里的正式组，没有时为空。
-    /// 草稿没有 workoutID，用开始时刻认出本次训练并跳过
+    /// 上次成绩：本次开始之前，最近一次练过这个动作的训练里的正式组，没有时为空。
+    /// 草稿可能隔很久才恢复，期间别的训练不算「上次」
     func previousSets(of exerciseID: String, in history: [Workout]) -> [WorkoutSet] {
         history.filter { workout in
-            workout.startedAt != startedAt
+            workout.startedAt < startedAt
                 && workout.sets.contains { $0.exerciseID == exerciseID && !$0.isWarmup }
         }
         .max { $0.startedAt < $1.startedAt }?
         .workingSets.filter { $0.exerciseID == exerciseID } ?? []
+    }
+
+    /// 上次成绩缓存的依据。只看动作列表不够：云端历史和手表补传可能在开练之后才到，
+    /// 组的修改则体现在 revision 上
+    struct PreviousKey: Equatable {
+        let exerciseIDs: Set<String>
+        let revisions: [UUID: Int32]
+    }
+
+    func previousKey(in history: [Workout]) -> PreviousKey {
+        PreviousKey(
+            exerciseIDs: Set(exercises.map(\.exerciseID)),
+            revisions: Dictionary(
+                history.map { ($0.workoutID, $0.revision) }, uniquingKeysWith: { first, _ in first }
+            )
+        )
+    }
+
+    /// 各动作的上次成绩文案，没有历史的动作不在里面。只用于展示，不改已填的重量
+    func previousTexts(in history: [Workout]) -> [String: String] {
+        var texts: [String: String] = [:]
+        for id in Set(exercises.map(\.exerciseID)) {
+            texts[id] = Self.previousText(previousSets(of: id, in: history))
+        }
+        return texts
     }
 
     /// 「上次 8×45 · 6×45 kg」；都没有重量时只写次数「上次 12 · 10 次」。没有历史返回 nil

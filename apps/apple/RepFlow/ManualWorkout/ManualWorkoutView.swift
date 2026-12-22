@@ -141,10 +141,8 @@ struct ManualWorkoutView: View {
                 logger.error("save live workout draft failed: error=\(error)")
             }
         }
-        .onChange(of: Set(live.exercises.map(\.exerciseID)), initial: true) { _, exerciseIDs in
-            for id in exerciseIDs {
-                previous[id] = LiveWorkout.previousText(live.previousSets(of: id, in: history))
-            }
+        .onChange(of: live.previousKey(in: history), initial: true) {
+            previous = live.previousTexts(in: history)
         }
         .onAppear {
             // 刚建好的训练也先落一份草稿，进页面后马上被杀掉也能提示继续
