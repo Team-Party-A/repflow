@@ -148,7 +148,7 @@ final class LiveWorkoutTests: XCTestCase {
             return workout
         }
         let history = [workout(100, weights: [60_000, 62_500]), workout(0, weights: [80_000])]
-        var live = LiveWorkout(startedAt: start)
+        var live = LiveWorkout(startedAt: start + 1000)
         live.addExercises(["bench_press", "deadlift"], history: history)
         XCTAssertEqual(live.exercises.map(\.exerciseID), ["bench_press", "deadlift"])
         XCTAssertEqual(live.exercises[0].sets.map(\.weightText), ["62.5"])

@@ -98,6 +98,16 @@ struct WorkoutStore {
         }
     }
 
+    /// 备注和主观强度只存手机：不推进 revision，也不排上传任务
+    func updateNotes(of workout: Workout, note: String, effort: Int?) throws {
+        precondition(workout.userID == userID, "workout \(workout.workoutID) 不属于当前账号")
+        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        try commit {
+            workout.note = trimmed.isEmpty ? nil : trimmed
+            workout.effort = effort
+        }
+    }
+
     /// 在详情页补一组，排在最后；删组留下的空号不用补，展示按 position 排序
     func addSet(_ draft: DraftSet, to workout: Workout) throws {
         try update(workout) { edited in

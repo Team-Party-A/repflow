@@ -19,6 +19,8 @@ struct ManualWorkoutView: View {
     @State private var expanded: Set<UUID> = []
     @State private var setErrors: [UUID: String] = [:]
     @State private var scrollTarget: UUID?
+    /// 各动作的上次成绩。单独缓存，免得每敲一个字都重扫一遍历史
+    @State private var previous: [String: String] = [:]
     @State private var isPickingExercises = false
     @State private var isConfirmingDiscard = false
     @State private var isResolvingUnfinished = false
@@ -45,7 +47,7 @@ struct ManualWorkoutView: View {
             if let saved {
                 LiveWorkoutSummaryView(
                     userID: userID, workout: saved,
-                    drafts: saved.orderedSets.map {
+                    drafts: saved.workingSets.map {
                         DraftSet(
                             exerciseID: $0.exerciseID, reps: $0.finalRepCount,
                             weightGrams: $0.weightGrams)
@@ -139,6 +141,9 @@ struct ManualWorkoutView: View {
                 logger.error("save live workout draft failed: error=\(error)")
             }
         }
+        .onChange(of: live.previousKey(in: history), initial: true) {
+            previous = live.previousTexts(in: history)
+        }
         .onAppear {
             // 刚建好的训练也先落一份草稿，进页面后马上被杀掉也能提示继续
             try? draftStore.save(live)
@@ -176,8 +181,9 @@ struct ManualWorkoutView: View {
                     Image(systemName: "checkmark").frame(width: 44)
                 }
                 .font(.caption).foregroundStyle(Palette.text2)
+                let labels = SetNumbering.labels(isWarmup: value.sets.map(\.isWarmup))
                 ForEach(Array(exercise.sets.enumerated()), id: \.element.id) { index, set in
-                    setRow(set, number: index + 1, exerciseID: value.exerciseID)
+                    setRow(set, label: labels[index])
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                             Button("删除", role: .destructive) {
                                 live.deleteSet(set.wrappedValue.id)
@@ -192,41 +198,57 @@ struct ManualWorkoutView: View {
                 .foregroundStyle(Palette.text)
             }
         } header: {
-            HStack {
-                Text(ExerciseName.of(value.exerciseID)).font(.headline)
-                    .foregroundStyle(Palette.text)
-                if ExerciseCatalog.exercise(id: value.exerciseID)?.automaticCounter != nil {
-                    Image(systemName: "applewatch").foregroundStyle(Palette.text2)
-                        .accessibilityLabel("支持自动计次")
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(ExerciseName.of(value.exerciseID)).font(.headline)
+                        .foregroundStyle(Palette.text)
+                    if ExerciseCatalog.exercise(id: value.exerciseID)?.automaticCounter != nil {
+                        Image(systemName: "applewatch").foregroundStyle(Palette.text2)
+                            .accessibilityLabel("支持自动计次")
+                    }
+                    Spacer()
+                    if value.isFinished && expanded.contains(value.id) {
+                        Button("收起") { expanded.remove(value.id) }.font(.footnote)
+                    }
+                    Menu {
+                        Button("删除动作", role: .destructive) { live.deleteExercise(value.id) }
+                    } label: {
+                        Image(systemName: "ellipsis").frame(width: 32, height: 32)
+                    }
+                    .accessibilityLabel("管理\(ExerciseName.of(value.exerciseID))")
                 }
-                Spacer()
-                if value.isFinished && expanded.contains(value.id) {
-                    Button("收起") { expanded.remove(value.id) }.font(.footnote)
+                if let text = previous[value.exerciseID] {
+                    Text(text).font(.footnote).monospacedDigit().foregroundStyle(Palette.text2)
                 }
-                Menu {
-                    Button("删除动作", role: .destructive) { live.deleteExercise(value.id) }
-                } label: {
-                    Image(systemName: "ellipsis").frame(width: 32, height: 32)
-                }
-                .accessibilityLabel("管理\(ExerciseName.of(value.exerciseID))")
             }
             .textCase(nil)
         }
         .listRowBackground(Palette.surface)
     }
 
-    private func setRow(_ set: Binding<LiveSet>, number: Int, exerciseID: String) -> some View {
+    private func setRow(_ set: Binding<LiveSet>, label: String) -> some View {
         let value = set.wrappedValue
         let isCurrent = live.currentSetID == value.id
         let error = setErrors[value.id]
+        let phrase = SetNumbering.phrase(label)
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text("\(number)")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(isCurrent ? Color.black : Palette.text2)
-                    .frame(width: 28, height: 28)
-                    .background(Circle().fill(isCurrent ? Palette.volt : Palette.raised))
-                    .frame(width: 36)
+                Button {
+                    set.wrappedValue.isWarmup.toggle()
+                } label: {
+                    Text(label)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(
+                            isCurrent
+                                ? Color.black : value.isWarmup ? Palette.amber : Palette.text2
+                        )
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(isCurrent ? Palette.volt : Palette.raised))
+                        .frame(width: 36, height: 44)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(phrase)
+                .accessibilityHint(value.isWarmup ? "切换为正式组" : "切换为热身组")
                 cell(
                     set.weightText,
                     placeholder: SetInput.weightText(grams: value.plannedWeightGrams),
@@ -243,7 +265,7 @@ struct ManualWorkoutView: View {
                         .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel(value.isDone ? "取消完成第 \(number) 组" : "完成第 \(number) 组")
+                .accessibilityLabel(value.isDone ? "取消完成\(phrase)" : "完成\(phrase)")
             }
             if let error {
                 Text(error).font(.footnote).foregroundStyle(Palette.red)

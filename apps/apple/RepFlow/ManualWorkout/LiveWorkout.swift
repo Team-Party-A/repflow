@@ -10,6 +10,13 @@ struct LiveSet: Identifiable, Equatable, Codable {
     var plannedWeightGrams: Int?
     /// 勾选时刻，写进 `WorkoutSet.setEndedAt`；nil 表示还没完成
     var doneAt: Date?
+    /// 可选是为了兼容升级前写下的草稿：缺这个键时非可选属性会让整份草稿解码失败
+    private var warmup: Bool?
+
+    var isWarmup: Bool {
+        get { warmup ?? false }
+        set { warmup = newValue }
+    }
 
     var isDone: Bool { doneAt != nil }
 
@@ -109,12 +116,13 @@ struct LiveWorkout: Equatable, Codable {
         return true
     }
 
-    /// 新的一组复制上一组的重量和次数（没填就沿用计划值），不带完成状态
+    /// 新的一组复制上一组的重量和次数（没填就沿用计划值），不带完成状态和热身标记
     mutating func addSet(to exerciseID: UUID) {
         guard let e = exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
         var set = exercises[e].sets.last ?? LiveSet()
         set.id = UUID()
         set.doneAt = nil
+        set.isWarmup = false
         exercises[e].sets.append(set)
     }
 
@@ -129,10 +137,10 @@ struct LiveWorkout: Equatable, Codable {
         exercises.removeAll { $0.id == id }
     }
 
-    /// 新加的动作带一组空行，重量预填这个动作历史上最近一次训练的最后一组
+    /// 新加的动作带一组空行，重量预填上次成绩的最后一组
     mutating func addExercises(_ exerciseIDs: [String], history: [Workout]) {
         for exerciseID in exerciseIDs {
-            let weight = Self.lastWeightGrams(of: exerciseID, in: history)
+            let weight = previousSets(of: exerciseID, in: history).last?.weightGrams
             exercises.append(
                 LiveExercise(
                     exerciseID: exerciseID,
@@ -140,10 +148,52 @@ struct LiveWorkout: Equatable, Codable {
         }
     }
 
-    static func lastWeightGrams(of exerciseID: String, in history: [Workout]) -> Int? {
-        let latest = history.filter { $0.sets.contains { $0.exerciseID == exerciseID } }
-            .max { $0.startedAt < $1.startedAt }
-        return latest?.orderedSets.last { $0.exerciseID == exerciseID }?.weightGrams
+    /// 上次成绩：本次开始之前，最近一次练过这个动作的训练里的正式组，没有时为空。
+    /// 草稿可能隔很久才恢复，期间别的训练不算「上次」
+    func previousSets(of exerciseID: String, in history: [Workout]) -> [WorkoutSet] {
+        history.filter { workout in
+            workout.startedAt < startedAt
+                && workout.sets.contains { $0.exerciseID == exerciseID && !$0.isWarmup }
+        }
+        .max { $0.startedAt < $1.startedAt }?
+        .workingSets.filter { $0.exerciseID == exerciseID } ?? []
+    }
+
+    /// 上次成绩缓存的依据。只看动作列表不够：云端历史和手表补传可能在开练之后才到，
+    /// 组的修改则体现在 revision 上
+    struct PreviousKey: Equatable {
+        let exerciseIDs: Set<String>
+        let revisions: [UUID: Int32]
+    }
+
+    func previousKey(in history: [Workout]) -> PreviousKey {
+        PreviousKey(
+            exerciseIDs: Set(exercises.map(\.exerciseID)),
+            revisions: Dictionary(
+                history.map { ($0.workoutID, $0.revision) }, uniquingKeysWith: { first, _ in first }
+            )
+        )
+    }
+
+    /// 各动作的上次成绩文案，没有历史的动作不在里面。只用于展示，不改已填的重量
+    func previousTexts(in history: [Workout]) -> [String: String] {
+        var texts: [String: String] = [:]
+        for id in Set(exercises.map(\.exerciseID)) {
+            texts[id] = Self.previousText(previousSets(of: id, in: history))
+        }
+        return texts
+    }
+
+    /// 「上次 8×45 · 6×45 kg」；都没有重量时只写次数「上次 12 · 10 次」。没有历史返回 nil
+    static func previousText(_ sets: [WorkoutSet]) -> String? {
+        guard !sets.isEmpty else { return nil }
+        guard sets.contains(where: { ($0.weightGrams ?? 0) > 0 }) else {
+            return "上次 \(sets.map { "\($0.finalRepCount)" }.joined(separator: " · ")) 次"
+        }
+        let items = sets.map { set in
+            "\(set.finalRepCount)×\(set.weightGrams.map { SetInput.weightText(grams: $0) } ?? "—")"
+        }
+        return "上次 \(items.joined(separator: " · ")) kg"
     }
 
     /// 点「完成训练」时还有没勾的组：全部标为完成（逐组校验，有不合法的就整体不改），
@@ -186,6 +236,7 @@ struct LiveWorkout: Equatable, Codable {
                     position: 0, exerciseID: draft.exerciseID, finalRepCount: draft.reps,
                     recordSource: .manual, weightGrams: draft.weightGrams)
                 saved.setEndedAt = doneAt
+                saved.isWarmup = set.isWarmup
                 completed.append(saved)
             }
         }
@@ -241,9 +292,9 @@ struct LiveWorkoutSummary: Equatable {
 extension LiveWorkoutSummary {
     init(workout: Workout) {
         duration = TrainingStats.duration(of: workout) ?? 0
-        volumeGrams = workout.sets.reduce(0) { $0 + TrainingStats.volumeGrams(of: $1) }
+        volumeGrams = workout.workingSets.reduce(0) { $0 + TrainingStats.volumeGrams(of: $1) }
         exerciseCount = Set(workout.sets.map(\.exerciseID)).count
-        setCount = workout.sets.count
+        setCount = workout.workingSets.count
         totalReps = workout.totalReps
     }
 }

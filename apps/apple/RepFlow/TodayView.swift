@@ -50,7 +50,7 @@ struct TodayView: View {
                                     latest.startedAt.formatted(date: .abbreviated, time: .shortened)
                                 )
                                 Text(
-                                    "\(latest.exerciseIDs.count) 个动作 · \(latest.sets.count) 组 · \(latest.totalReps) 次"
+                                    "\(latest.exerciseIDs.count) 个动作 · \(latest.workingSets.count) 组 · \(latest.totalReps) 次"
                                 )
                             }.frame(maxWidth: .infinity, alignment: .leading).padding().card()
                         }.buttonStyle(.plain)
