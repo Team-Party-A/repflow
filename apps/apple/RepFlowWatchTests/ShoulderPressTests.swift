@@ -21,6 +21,23 @@ final class ShoulderPressTests: XCTestCase {
 
     private let cycle: [(Double, Int)] = [(0.45, 13), (-0.52, 11), (0, 16)]
 
+    func testContinuousPressesAtAndBelowMinimumSeparation() {
+        for start in [0.0, 2.0, 10_000.0] {
+            for frames in [29, 30, 70, 90, 120, 160] {
+                var counter = ShoulderPressRepCounter()
+                var phases: [(Double, Int)] = [(0, 40)]
+                for index in 0..<10 {
+                    let scale = frames > 30 && index.isMultiple(of: 2) ? 0.8 : 1.0
+                    phases += [(0.45 * scale, 10), (-0.52 * scale, 10), (0, frames - 20)]
+                    if index == 4 && frames > 30 { phases.append((0, 100)) }
+                }
+                for sample in samples(phases, startingAt: start) { counter.append(sample) }
+                XCTAssertEqual(counter.finish(), frames == 29 ? 5 : 10, "\(frames) from \(start)")
+                XCTAssertEqual(counter.gapCount, 0)
+            }
+        }
+    }
+
     func testContinuousShoulderPressesWithEitherForearmAxisSign() {
         for sign in [-1.0, 1.0] {
             var counter = ShoulderPressRepCounter()

@@ -32,7 +32,7 @@ struct ShoulderPressRepCounter {
         let interval = lastSampleAt.map { time - $0 } ?? 0.02
         guard interval > 0 else { return }
         lastSampleAt = time
-        if interval > 0.20 {
+        if RepTiming.isGap(interval, at: time) {
             gapCount += 1
             braking = nil
             lastPushAt = nil
@@ -63,10 +63,11 @@ struct ShoulderPressRepCounter {
 
         guard let candidate = braking else { return }
         braking = nil
+        let tolerance = RepTiming.tolerance(at: candidate.timestamp)
         guard candidate.peak <= -0.18, candidate.verticalForearm >= 0.55,
             candidate.maximumRotation >= 0.70,
-            let pushAt = candidate.pushAt, candidate.timestamp - pushAt <= 0.65,
-            lastRepAt.map({ candidate.timestamp - $0 >= 0.60 }) ?? true
+            let pushAt = candidate.pushAt, candidate.timestamp - pushAt <= 0.65 + tolerance,
+            lastRepAt.map({ candidate.timestamp - $0 >= 0.60 - tolerance }) ?? true
         else { return }
         count += 1
         lastRepAt = candidate.timestamp

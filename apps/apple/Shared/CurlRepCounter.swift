@@ -1,3 +1,15 @@
+/// Core Motion timestamps are seconds since boot. Subtracting two rounded timestamps
+/// can put an exact boundary on either side of the limit, especially after long uptime.
+enum RepTiming {
+    static func tolerance(at timestamp: Double) -> Double {
+        min(1e-6, 2 * max(1, timestamp).ulp)
+    }
+
+    static func isGap(_ interval: Double, at timestamp: Double) -> Bool {
+        interval > 0.20 + tolerance(at: timestamp)
+    }
+}
+
 struct CurlRepCounter {
     struct Sample {
         let timestamp: Double
@@ -20,7 +32,6 @@ struct CurlRepCounter {
     }
 
     private static let windowSeconds = 0.20
-    private static let maximumGap = 0.20
     private static let minimumInterval = 0.90
     private static let quietRate = 0.20
     private static let minimumPeakRate = 1.50
@@ -55,7 +66,7 @@ struct CurlRepCounter {
         let interval = previous.map { sample.timestamp - $0.timestamp } ?? 0
         guard previous == nil || interval > 0 else { return }
         previousSample = sample
-        if interval > Self.maximumGap {
+        if RepTiming.isGap(interval, at: sample.timestamp) {
             gapCount += 1
             phase = .waitingForQuiet
             window.removeAll(keepingCapacity: true)

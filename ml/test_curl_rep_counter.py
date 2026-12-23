@@ -115,6 +115,19 @@ def run_swift(executable, recordings):
     return json.loads(result.stdout)
 
 
+def test_gap_boundary_at_different_start_times(swift_replay):
+    recordings = []
+    for start in (0, 2, 10_000):
+        samples = trace((0, 4))
+        for sample, offset in zip(samples, (0, 0.2, 0.4, 0.601)):
+            sample["t_s"] = start + offset
+        recordings.append(samples)
+    for samples, swift in zip(recordings, run_swift(swift_replay, recordings)):
+        states = list(replay_curl(samples))
+        assert states == [(0, 0), (0, 0), (0, 0), (0, 1)]
+        assert swift == [list(state) for state in states]
+
+
 def test_fixed_counts_and_swift_parity(swift_replay):
     cases = fixed_replays()
     python_results = [list(replay_curl(samples)) for samples, _ in cases]
