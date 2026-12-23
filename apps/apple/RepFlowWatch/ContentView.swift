@@ -16,6 +16,10 @@ struct ContentView: View {
 
     init(transfer: RecordingTransfer = .shared) { self.transfer = transfer }
 
+    private var automaticSetActive: Bool {
+        training.phase == .active && training.current?.candidate?.automaticCurl == true
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -44,9 +48,11 @@ struct ContentView: View {
                 }
                 .padding(.horizontal, 8).padding(.bottom, 16)
             }
+            // 开组前可能已滚到重量输入区，计次时从组号开始显示。
+            .id(automaticSetActive)
             .background(Color("ground"))
             .foregroundStyle(Color("text"))
-            .navigationTitle("RepFlow")
+            .navigationTitle(automaticSetActive ? "" : "RepFlow")
             .onAppear {
                 if exerciseID.isEmpty { exerciseID = training.current?.sets.last?.exerciseID ?? "" }
             }
@@ -126,7 +132,11 @@ struct ContentView: View {
             if selectedCounter?.isTrial == true, training.current?.sets.isEmpty != false {
                 Toggle("试用自动计次", isOn: $trialCounting).font(.footnote)
             }
+            let mode = selectedCounter.flatMap {
+                $0.isTrial && !isTrialCountingEnabled ? nil : $0
+            }
             if let exercise = ExerciseCatalog.exercise(id: exerciseID) {
+                if mode == nil { localNotice }
                 VStack(alignment: .leading) {
                     Text(weightLabel(exercise.load)).font(.footnote)
                     HStack(spacing: 4) {
@@ -168,13 +178,10 @@ struct ContentView: View {
                 }
             }
             action(
-                "开始第 \((training.current?.sets.count ?? 0) + 1) 组", icon: "play.fill",
+                "开始第 \(training.currentSetNumber) 组", icon: "play.fill",
                 primary: true, enabled: ExerciseCatalog.exercise(id: exerciseID) != nil
             ) {
                 guard training.current?.candidate == nil else { return }
-                let mode = selectedCounter.flatMap {
-                    $0.isTrial && !isTrialCountingEnabled ? nil : $0
-                }
                 let grams: Int?
                 do throws(SetInput.ValidationError) {
                     grams = try SetInput.weightGrams(from: weightText)
@@ -195,17 +202,15 @@ struct ContentView: View {
                     sampling.start(candidate.id, mode: mode)
                 }
             }
-            if let selectedCounter, selectedCounter.isTrial, isTrialCountingEnabled {
+            if let mode, mode.isTrial {
                 Label(
-                    selectedCounter.usesRelatedExerciseData
+                    mode.usesRelatedExerciseData
                         ? "相近动作规则 · 请核对次数" : "试用估计 · 请核对次数",
                     systemImage: "applewatch"
                 ).font(.footnote)
-            } else if selectedCounter?.isTrial == false {
+            } else if mode != nil {
                 Label("自动计次 · 核对保存后同步到手机", systemImage: "applewatch")
                     .font(.footnote)
-            } else if !exerciseID.isEmpty {
-                localNotice
             }
             if training.phase == .rest { endWorkoutButton }
             if training.phase == .choose {
@@ -228,25 +233,29 @@ struct ContentView: View {
             }
         case .active:
             if let candidate = training.current?.candidate {
-                Text(exerciseName(candidate.exerciseID)).font(.headline)
-                if let bpm = health.bpm {
-                    HStack {
-                        Label("\(bpm) bpm", systemImage: "heart.fill").foregroundStyle(.pink)
-                        if let kcal = health.kcal { Text("\(kcal) kcal") }
-                    }.font(.footnote).monospacedDigit()
-                }
-                if candidate.automaticCurl == true {
-                    automaticControls(candidate)
-                } else {
-                    Text("第 \((training.current?.sets.count ?? 0) + 1) 组 · 手动训练").font(.footnote)
-                    Text("\(candidate.reps) 次").font(.system(size: 54, weight: .heavy))
-                        .fontWidth(.compressed).monospacedDigit()
-                    repAdjustments(candidate)
-                    HStack {
-                        Text("已用时间")
-                        Text(candidate.startedAt, style: .timer).monospacedDigit()
-                    }.font(.footnote)
-                    action("结束本组", icon: "stop.fill") { training.endSet() }
+                VStack(spacing: automaticSetActive ? 6 : 12) {
+                    let name = exerciseName(candidate.exerciseID)
+                    Text(automaticSetActive ? "\(name) · 第 \(training.currentSetNumber) 组" : name)
+                        .font(.headline).lineLimit(1).minimumScaleFactor(0.65)
+                    if let bpm = health.bpm {
+                        HStack {
+                            Label("\(bpm) bpm", systemImage: "heart.fill").foregroundStyle(.pink)
+                            if let kcal = health.kcal { Text("\(kcal) kcal") }
+                        }.font(.footnote).monospacedDigit().minimumScaleFactor(0.8)
+                    }
+                    if automaticSetActive {
+                        automaticControls(candidate)
+                    } else {
+                        Text("第 \(training.currentSetNumber) 组 · 手动训练").font(.footnote)
+                        Text("\(candidate.reps) 次").font(.system(size: 54, weight: .heavy))
+                            .fontWidth(.compressed).monospacedDigit()
+                        repAdjustments(candidate)
+                        HStack {
+                            Text("已用时间")
+                            Text(candidate.startedAt, style: .timer).monospacedDigit()
+                        }.font(.footnote)
+                        action("结束本组", icon: "stop.fill") { training.endSet() }
+                    }
                 }
                 endWorkoutButton
             }
@@ -316,9 +325,12 @@ struct ContentView: View {
                 Text("正在准备运动采样，请先保持静止。")
                 Button("取消本组") { confirmDiscard = true }
             case .counting:
-                Text("估计次数").font(.footnote)
-                Text("\(sampling.count) 次").font(.system(size: 62, weight: .heavy))
-                    .monospacedDigit()
+                HStack(spacing: 6) {
+                    Text("估计次数").font(.footnote).foregroundStyle(Color("text2"))
+                        .fixedSize()
+                    Text("\(sampling.count) 次").font(.system(size: 40, weight: .heavy))
+                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.4)
+                }
                 action("结束本组", icon: "stop.fill") {
                     sampling.stop()
                     if case .stopped(let end) = sampling.phase {
@@ -370,8 +382,13 @@ struct ContentView: View {
     }
 
     private var localNotice: some View {
-        Label("手动记录 · 仅保存在手表", systemImage: "applewatch")
-            .font(.footnote).foregroundStyle(Color("text2"))
+        VStack(spacing: 3) {
+            Text(selectedCounter == nil ? "仅手动 · 仅保存在手表" : "手动记录 · 仅保存在手表")
+                .fontWeight(.semibold)
+            Text("需要同步请在手机手动记录").foregroundStyle(Color("text2"))
+        }
+        .font(.footnote).multilineTextAlignment(.center).fixedSize(
+            horizontal: false, vertical: true)
     }
 
     private var endWorkoutButton: some View {
