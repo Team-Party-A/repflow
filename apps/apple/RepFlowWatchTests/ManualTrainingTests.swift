@@ -17,6 +17,26 @@ final class ManualTrainingTests: XCTestCase {
         try FileManager.default.removeItem(at: fileURL.deletingLastPathComponent())
     }
 
+    func testAutomaticSetNumberAdvancesOnlyAfterSave() throws {
+        let training = ManualTraining(fileURL: fileURL)
+        XCTAssertEqual(training.currentSetNumber, 1)
+        training.startSet(exerciseID: "dumbbell_curl", automaticCurl: true)
+        XCTAssertEqual(training.currentSetNumber, 1)
+        let id = try XCTUnwrap(training.current?.candidate?.id)
+        training.freezeAutomaticCount(setID: id, estimate: 5, at: Date())
+        XCTAssertEqual(training.currentSetNumber, 1)
+        training.saveSet()
+        XCTAssertEqual(training.currentSetNumber, 2)
+        training.startSet(exerciseID: "dumbbell_curl", automaticCurl: true)
+        XCTAssertEqual(training.phase, .active)
+        XCTAssertEqual(training.currentSetNumber, 2)
+        training.discardSet()
+        XCTAssertEqual(training.currentSetNumber, 2)
+        training.finishWorkout()
+        training.prepareNewWorkout()
+        XCTAssertEqual(training.currentSetNumber, 1)
+    }
+
     func testWeightButtonsPreserveExactInputAndDistinguishZeroFromBlank() throws {
         var text = ""
         for _ in 0..<10 { text = try XCTUnwrap(WeightAdjustment.increase.applying(to: text)) }

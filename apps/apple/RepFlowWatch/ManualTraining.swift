@@ -82,6 +82,8 @@ final class ManualTraining: ObservableObject {
     }
 
     var current: ManualWorkout? { snapshot.workouts.first { $0.id == snapshot.currentID } }
+    var currentSetNumber: Int { (current?.sets.count ?? 0) + 1 }
+
     var phase: Phase {
         guard let current else { return .choose }
         if current.endedAt != nil { return .summary }
