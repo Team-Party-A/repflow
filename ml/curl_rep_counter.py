@@ -14,6 +14,7 @@ MINIMUM_LIFT = 0.45
 RETURN_FRACTION = 0.85
 ASSISTED_RETURN_FRACTION = 0.70
 MINIMUM_GRAVITY_COSINE = 0.90
+MINIMUM_TURN_RETURN = 0.50
 
 
 def _gravity_at_start(gravity, start):
@@ -36,6 +37,9 @@ def replay_curl(samples):
     start_gravity = None
     angle = highest_angle = 0.0
     reached_peak = False
+    bottom = None
+    bottom_angle = 0.0
+    next_reached_peak = False
 
     for sample in samples:
         timestamp = sample["t_s"]
@@ -78,10 +82,24 @@ def replay_curl(samples):
             start_gravity = prior["gravity_g"]
             angle = highest_angle = 0.0
             reached_peak = False
+            bottom = None
             phase = "moving"
 
         angle += smooth_rate * interval
-        highest_angle = max(highest_angle, angle)
+        ended_at = None
+        if bottom is not None:
+            next_reached_peak |= smooth_rate >= MINIMUM_PEAK_RATE
+            if next_reached_peak and angle - bottom_angle >= MINIMUM_LIFT:
+                # Confirm at the turn, preserving the rise already seen in the next rep.
+                ended_at = bottom["t_s"]
+                start_gravity = bottom["gravity_g"]
+                angle -= bottom_angle
+                highest_angle = 0.0
+                reached_peak = True
+                bottom = None
+        if angle > highest_angle:
+            highest_angle = angle
+            bottom = None
         reached_peak = reached_peak or smooth_rate >= MINIMUM_PEAK_RATE
         if not reached_peak or highest_angle < MINIMUM_LIFT:
             if angle <= 0:
@@ -94,10 +112,18 @@ def replay_curl(samples):
             )
             if returned >= RETURN_FRACTION * highest_angle or gravity_confirms_return:
                 phase = "ready"
-                if (
-                    last_count_time is None
-                    or timestamp - last_count_time >= MINIMUM_INTERVAL
-                ):
-                    count += 1
-                    last_count_time = timestamp
+                ended_at = timestamp
+            elif (
+                returned >= MINIMUM_LIFT
+                and returned >= MINIMUM_TURN_RETURN * highest_angle
+                and (bottom is None or angle < bottom_angle)
+            ):
+                bottom = sample
+                bottom_angle = angle
+                next_reached_peak = False
+        if ended_at is not None and (
+            last_count_time is None or ended_at - last_count_time >= MINIMUM_INTERVAL
+        ):
+            count += 1
+            last_count_time = ended_at
         yield count, gaps
