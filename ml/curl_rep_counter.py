@@ -55,7 +55,9 @@ def replay_curl(samples):
             continue
 
         interval = timestamp - previous["t_s"] if previous is not None else 0.0
-        if interval > MAXIMUM_GAP:
+        # Match the Swift counter's rounding allowance for two uptime timestamps.
+        tolerance = min(1e-6, 2 * math.ulp(max(1.0, timestamp)))
+        if interval > MAXIMUM_GAP + tolerance:
             gaps += 1
             phase = "waiting_for_quiet"
             window.clear()
