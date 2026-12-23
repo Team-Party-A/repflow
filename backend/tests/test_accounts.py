@@ -684,6 +684,9 @@ async def test_login_rechecks_account_and_password_hash_before_issuing_session(
                     user = await session.get(User, user_id)
                     user.password_hash = auth.passwords.hash("updated password 2026")
                 else:
+                    await session.execute(
+                        delete(LoginSession).where(LoginSession.user_id == user_id)
+                    )
                     await session.execute(delete(User).where(User.user_id == user_id))
         return result
 
@@ -718,7 +721,6 @@ async def test_login_releases_db_connection_while_password_work_runs(
     waiting = 0
     all_waiting = asyncio.Event()
     release = threading.Event()
-    observed_checkedout = []
     original_work = auth.password_work
 
     async def tracked_work(request, function, *arguments):
@@ -730,7 +732,6 @@ async def test_login_releases_db_connection_while_password_work_runs(
         return await original_work(request, function, *arguments)
 
     def blocking_verify(password, encoded):
-        observed_checkedout.append(engine.pool.checkedout())
         assert release.wait(5)
         return False, None
 
@@ -762,12 +763,12 @@ async def test_login_releases_db_connection_while_password_work_runs(
                     client.get("/api/v1/workouts", headers=bearer(token)), timeout=1
                 )
                 health = await asyncio.wait_for(client.get("/health"), timeout=1)
+                assert engine.pool.checkedout() == 0
                 assert workouts.status_code == 200
                 assert health.status_code == 200 and health.json() == {"status": "ok"}
                 release.set()
                 responses = await asyncio.gather(*logins)
                 assert [item.status_code for item in responses] == [401, 401, 401]
-                assert observed_checkedout == [0, 0, 0]
     finally:
         release.set()
         await engine.dispose()
