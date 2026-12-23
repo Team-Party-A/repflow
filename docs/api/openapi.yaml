@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
   title: RepFlow 手机与后端接口
-  version: 1.1.0
-  summary: '1.1.0（#173）：密码最短长度调整为 8 并追加修改密码接口；改字段须走契约 PR，由后端与 iOS 负责人共同批准。'
+  version: 1.2.0
+  summary: '1.2.0（#211）：登录与注册增加请求频率限制（429 RATE_LIMITED 与 Retry-After）；改字段须走契约 PR，由后端与 iOS 负责人共同批准。'
   description: |
     依据 docs/requirements/01-ios.md、02-watch.md、03-backend.md、
     docs/prototype/README.md、docs/adr/0001-backend-stack.md，
@@ -103,6 +103,7 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '409': {$ref: '#/components/responses/UsernameTaken'}
         '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/InternalError'}
         '503': {$ref: '#/components/responses/Unavailable'}
   /auth/login:
@@ -119,6 +120,7 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/InvalidCredentials'}
         '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/InternalError'}
         '503': {$ref: '#/components/responses/Unavailable'}
   /auth/logout:
@@ -345,7 +347,7 @@ components:
           properties:
             code:
               type: string
-              enum: [INVALID_REQUEST, INVALID_CREDENTIALS, AUTH_REQUIRED, USERNAME_TAKEN, NOT_FOUND, VALIDATION_ERROR, REVISION_CONFLICT, SET_ID_CONFLICT, WORKOUT_DELETED, INTERNAL_ERROR, SERVICE_UNAVAILABLE]
+              enum: [INVALID_REQUEST, INVALID_CREDENTIALS, AUTH_REQUIRED, USERNAME_TAKEN, NOT_FOUND, VALIDATION_ERROR, REVISION_CONFLICT, SET_ID_CONFLICT, WORKOUT_DELETED, RATE_LIMITED, INTERNAL_ERROR, SERVICE_UNAVAILABLE]
             message: {type: string, minLength: 1, description: 可读中文说明，不包含凭证、连接串或请求原文；客户端按 code 分支}
             current_revision: {$ref: '#/components/schemas/Revision', description: 仅版本冲突时提供后端当前版本，权限检查后才披露}
             fields:
@@ -446,6 +448,15 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
           example: {error: {code: VALIDATION_ERROR, message: 训练数据不合法, fields: [{path: /sets/0/final_rep_count, message: 次数必须为 1 至 9999 的整数}]}}
+    RateLimited:
+      description: RATE_LIMITED；登录或注册请求过于频繁，按 Retry-After 等待后重试，不自动连续重试
+      headers:
+        Cache-Control: {schema: {type: string, const: no-store}}
+        Retry-After: {schema: {type: integer, minimum: 1}, description: 建议等待的秒数}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {error: {code: RATE_LIMITED, message: 请求过于频繁，请稍后重试, fields: []}}
     InternalError:
       description: INTERNAL_ERROR；未确认成功，保留原任务并有限次数退避重试
       content:

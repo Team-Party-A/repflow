@@ -69,7 +69,8 @@ flowchart TB
 | --- | --- |
 | HTTP `80` `/.well-known/acme-challenge/*` | 直接从 `/var/www/acme` 提供 ACME HTTP-01 验证文件；HTTP `80` 的其余路径（含 `/`）一律返回 `404` |
 | HTTPS `8080` `/health` | 转发至 `api:8000`（连接超时 3 秒、读取超时 5 秒）；正常返回 `200 {"status":"ok"}`，数据库异常或超时返回 `503 {"status":"unavailable"}` |
-| HTTPS `8080` `/api/v1/auth/(register\|login\|logout\|password)`、`/api/v1/workouts*`、`/api/v1/templates*` | 转发至 `api:8000`（连接超时 3 秒、读取超时 15 秒），按接口契约鉴权 |
+| HTTPS `8080` `/api/v1/auth/(login\|register)` | 转发至 `api:8000` 并覆写 `X-Real-IP` 为真实来源 IP；按来源 IP 施加请求频率限制（登录 `20r/m`、`burst=20`，注册 `6r/m`、`burst=10`），超限由 `nginx` 直接返回 `429`、`Retry-After` 与 `RATE_LIMITED` 错误体（应用层同时保留滑窗兜底限流） |
+| HTTPS `8080` `/api/v1/auth/(logout\|password)`、`/api/v1/workouts*`、`/api/v1/templates*` | 转发至 `api:8000`（连接超时 3 秒、读取超时 15 秒），按接口契约鉴权 |
 | HTTPS `8080` `/api/v1/nutrition/*` | 转发至 `api:8000`，限制请求体上限 `4 MiB`（`client_max_body_size 4m`、`proxy_request_buffering off`），超限时由 `nginx` 返回 `413` 与 `IMAGE_TOO_LARGE` 错误体 |
 | HTTPS `8080` `/docs` 及 `/docs/(openapi\|nutrition\|templates).yaml` 等静态资源 | 转发至 `api:8000`，提供关闭“试调用”的只读 Swagger UI（5.35.0）与仓库 OpenAPI 契约原文，无需登录 |
 | HTTPS `8080` `/.well-known/repflow-tls-status` 与 `/.well-known/repflow-deploy/<run>-<attempt>.json` | 直接读取 `/var/www/tls-status/` 下的脱敏 JSON（`Cache-Control: no-store`），仅包含校验结果、时间戳、提交号、镜像摘要与部署阶段 |

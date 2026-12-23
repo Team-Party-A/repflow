@@ -347,6 +347,35 @@ def check():
                         assert json.load(response)["error"]["code"] == "IMAGE_TOO_LARGE"
                 finally:
                     connection.close()
+            # 突发注册超过 nginx 限流阈值时直接返回 429，且不影响 /health。
+            rate_limited = False
+            for _ in range(15):
+                try:
+                    with urlopen(
+                        Request(
+                            f"{docs_url}/api/v1/auth/register",
+                            method="POST",
+                            headers={"Content-Type": "application/json"},
+                            data=b"{}",
+                        ),
+                        timeout=5,
+                        context=tls_context,
+                    ):
+                        raise AssertionError("empty register payload should not pass")
+                except HTTPError as error:
+                    status = error.code
+                    headers = error.headers
+                    body = json.loads(error.read().decode())
+                    error.close()
+                    if status == 429:
+                        assert headers["cache-control"] == "no-store"
+                        assert int(headers["retry-after"]) >= 1
+                        assert body["error"]["code"] == "RATE_LIMITED"
+                        rate_limited = True
+                        break
+                    assert status == 422, status
+            assert rate_limited, "auth register rate limit was not enforced by nginx"
+            expect_route(f"{docs_url}/health", 200, tls_context)
             identity = {
                 "run_id": 81,
                 "attempt": 2,
