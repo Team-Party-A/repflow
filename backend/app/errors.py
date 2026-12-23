@@ -11,17 +11,33 @@ logger = logging.getLogger(__name__)
 
 
 class APIError(Exception):
-    def __init__(self, status: int, code: str, message: str, *, current_revision=None):
+    def __init__(
+        self,
+        status: int,
+        code: str,
+        message: str,
+        *,
+        current_revision=None,
+        retry_after: int | None = None,
+    ):
         self.status, self.code, self.message = status, code, message
         self.current_revision = current_revision
+        self.retry_after = retry_after
 
 
 def error_response(
-    status: int, code: str, message: str, fields=None, current_revision=None
+    status: int,
+    code: str,
+    message: str,
+    fields=None,
+    current_revision=None,
+    retry_after: int | None = None,
 ) -> JSONResponse:
     headers = {"Cache-Control": "no-store"}
     if status == 401:
         headers["WWW-Authenticate"] = "Bearer"
+    if retry_after is not None:
+        headers["Retry-After"] = str(max(1, retry_after))
     error = {"code": code, "message": message, "fields": fields or []}
     if code == "REVISION_CONFLICT" and current_revision is not None:
         error["current_revision"] = current_revision
@@ -50,6 +66,7 @@ def install_error_handlers(application: FastAPI) -> None:
             error.code,
             error.message,
             current_revision=error.current_revision,
+            retry_after=error.retry_after,
         )
 
     @application.exception_handler(RequestValidationError)

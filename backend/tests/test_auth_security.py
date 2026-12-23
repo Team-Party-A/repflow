@@ -6,7 +6,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from app.auth import password_work
+from app.auth import SlidingWindowLimiter, client_ip, password_work
 from app.errors import install_error_handlers
 
 
@@ -58,3 +58,49 @@ async def test_cancelled_password_work_holds_capacity_until_thread_finishes():
         await first
     await second
     assert second_started.is_set()
+
+
+def test_sliding_window_limiter_enforces_rules_recovery_and_capacity():
+    now = [100.0]
+    limiter = SlidingWindowLimiter(
+        window_seconds=60.0, max_keys=2, clock=lambda: now[0]
+    )
+
+    assert limiter.check((("ip:1", 2), ("account:alice", 1))) is None
+    # account 达到上限时不得消耗 ip 配额。
+    assert limiter.check((("ip:1", 2), ("account:alice", 1))) == 60
+    assert limiter.check((("ip:1", 2), ("account:bob", 1))) is None
+    assert len(limiter._buckets) == 2
+
+    # 窗口滑动后旧记录失效，部分过期与全部过期都能正确清理。
+    now[0] += 10.0
+    assert limiter.check((("ip:1", 2), ("account:bob", 1))) == 50
+    now[0] += 50.0
+    assert limiter.check((("ip:1", 2), ("account:alice", 1))) is None
+    assert limiter.check((("ip:1", 2), ("account:bob", 2))) is None
+    now[0] += 10.0
+    assert limiter.check((("ip:1", 2), ("account:carol", 1))) == 50
+    now[0] += 50.0
+    assert limiter.check((("ip:1", 2), ("account:carol", 1))) is None
+
+    # 超出桶容量上限时先清理过期桶，再淘汰最旧键。
+    limiter.check((("fresh:1", 5),))
+    assert len(limiter._buckets) <= 2
+    now[0] += 61.0
+    assert limiter.check((("fresh:2", 5),)) is None
+    assert len(limiter._buckets) <= 2
+
+
+def test_client_ip_prefers_valid_x_real_ip_and_falls_back():
+    valid = SimpleNamespace(
+        headers={"X-Real-IP": " 2001:db8::0001 "},
+        client=SimpleNamespace(host="10.0.0.1"),
+    )
+    invalid = SimpleNamespace(
+        headers={"X-Real-IP": "not-an-ip"}, client=SimpleNamespace(host="10.0.0.2")
+    )
+    missing = SimpleNamespace(headers={}, client=None)
+
+    assert client_ip(valid) == "2001:db8::1"
+    assert client_ip(invalid) == "10.0.0.2"
+    assert client_ip(missing) == "unknown"
