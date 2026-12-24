@@ -38,10 +38,12 @@ struct WorkoutStore {
     /// 新训练从 revision 1 开始，sets 按数组顺序编号
     @discardableResult
     func create(
-        startedAt: Date, timeZone: String, origin: WorkoutOrigin, sets: [WorkoutSet]
+        startedAt: Date, endedAt: Date? = nil, timeZone: String, origin: WorkoutOrigin,
+        sets: [WorkoutSet]
     ) throws -> Workout {
         let workout = Workout(
             userID: userID, startedAt: startedAt, timeZone: timeZone, origin: origin)
+        workout.endedAt = endedAt
         try commit {
             context.insert(workout)
             for (index, set) in sets.enumerated() {
@@ -93,6 +95,16 @@ struct WorkoutStore {
             set.exerciseID = draft.exerciseID
             set.finalRepCount = draft.reps
             set.weightGrams = draft.weightGrams
+        }
+    }
+
+    /// 备注和主观强度只存手机：不推进 revision，也不排上传任务
+    func updateNotes(of workout: Workout, note: String, effort: Int?) throws {
+        precondition(workout.userID == userID, "workout \(workout.workoutID) 不属于当前账号")
+        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        try commit {
+            workout.note = trimmed.isEmpty ? nil : trimmed
+            workout.effort = effort
         }
     }
 

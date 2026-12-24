@@ -1,4 +1,5 @@
 import json
+import math
 import shutil
 import subprocess
 from pathlib import Path
@@ -59,6 +60,25 @@ def gravity_return_trace(returns_to_start):
     return samples
 
 
+def continuous_curls(bottoms, half_frames):
+    angles = [0.0] * 50
+    previous_bottom = 0
+    for bottom in bottoms:
+        for start, end in [(previous_bottom, 130), (130, bottom)]:
+            for frame in range(half_frames):
+                fraction = (1 - math.cos(math.pi * frame / half_frames)) / 2
+                angles.append(math.radians(start + (end - start) * fraction))
+        previous_bottom = bottom
+    angles.extend([0.0] * 50)
+    samples = trace((0, len(angles)))
+    previous = 0.0
+    for sample, angle in zip(samples, angles):
+        sample["rotation_rate_rad_s"][1] = -(angle - previous) * 50
+        sample["gravity_g"] = [math.cos(angle), 0, math.sin(angle)]
+        previous = angle
+    return samples
+
+
 def fixed_replays():
     complete = trace(*CYCLE)
     duplicate = {**complete[20], "rotation_rate_rad_s": [0, -25, 0]}
@@ -73,6 +93,10 @@ def fixed_replays():
         (trace(REST, (2, 5), (-2, 5), REST), (0, 0)),
         (gravity_return_trace(False), (0, 0)),
         (gravity_return_trace(True), (1, 0)),
+        (trace(REST, LIFT, (-2, 20), REST, (3, 6), (-3, 6), REST), (0, 0)),
+        (trace(REST, LIFT, (-2, 20), REST, (1, 30), REST), (0, 0)),
+        (trace(REST, LIFT, (-2, 20), REST) + trace(*CYCLE, offset=100), (1, 1)),
+        (trace(REST, LIFT, (-2, 20), REST, LIFT, LOWER, REST), (2, 0)),
     ]
 
 
@@ -115,6 +139,19 @@ def run_swift(executable, recordings):
     return json.loads(result.stdout)
 
 
+def test_gap_boundary_at_different_start_times(swift_replay):
+    recordings = []
+    for start in (0, 2, 10_000):
+        samples = trace((0, 4))
+        for sample, offset in zip(samples, (0, 0.2, 0.4, 0.601)):
+            sample["t_s"] = start + offset
+        recordings.append(samples)
+    for samples, swift in zip(recordings, run_swift(swift_replay, recordings)):
+        states = list(replay_curl(samples))
+        assert states == [(0, 0), (0, 0), (0, 0), (0, 1)]
+        assert swift == [list(state) for state in states]
+
+
 def test_fixed_counts_and_swift_parity(swift_replay):
     cases = fixed_replays()
     python_results = [list(replay_curl(samples)) for samples, _ in cases]
@@ -124,3 +161,21 @@ def test_fixed_counts_and_swift_parity(swift_replay):
     assert run_swift(swift_replay, [samples for samples, _ in cases]) == [
         [list(snapshot) for snapshot in result] for result in python_results
     ]
+
+
+@pytest.mark.parametrize("half_frames", [30, 40, 50, 60, 70, 80])
+def test_continuous_curls_and_swift_parity(swift_replay, half_frames):
+    # The nine #210 cases plus sets that alternate full and partial returns.
+    paths = [[b] * 9 + [0] for b in (0, 10, 15, 20, 25, 28, 30, 35, 40)]
+    paths += [
+        [0, 35, 10, 40, 0, 30, 15, 40, 35, 0],
+        [40, 35, 40, 30, 40, 28, 0, 40, 35, 0],
+    ]
+    recordings = [continuous_curls(path, half_frames) for path in paths]
+    for samples, swift in zip(recordings, run_swift(swift_replay, recordings)):
+        states = list(replay_curl(samples))
+        # Skip the initial second and sample the end of each lift.
+        at_top = [states[50 + (2 * i + 1) * half_frames - 1] for i in range(10)]
+        assert at_top == [(i, 0) for i in range(10)]
+        assert states[-1] == (10, 0)
+        assert swift == [list(state) for state in states]

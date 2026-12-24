@@ -1,7 +1,11 @@
 import asyncio
 import hashlib
+import ipaddress
+import math
 import secrets
+from collections import deque
 from datetime import UTC, datetime, timedelta
+from time import monotonic
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -18,6 +22,88 @@ from app.models import LoginSession, User
 
 router = APIRouter(prefix="/api/v1/auth")
 passwords = PasswordHash.recommended()
+AUTH_RATE_WINDOW_SECONDS = 60.0
+LOGIN_IP_LIMIT = 20
+LOGIN_ACCOUNT_LIMIT = 10
+REGISTER_IP_LIMIT = 10
+MAX_RATE_BUCKETS = 4096
+
+
+class SlidingWindowLimiter:
+    def __init__(
+        self,
+        *,
+        window_seconds: float = AUTH_RATE_WINDOW_SECONDS,
+        max_keys: int = MAX_RATE_BUCKETS,
+        clock=monotonic,
+    ) -> None:
+        self.window_seconds = window_seconds
+        self.max_keys = max_keys
+        self.clock = clock
+        self._buckets: dict[str, deque[float]] = {}
+
+    def _prune(self, bucket: deque[float], cutoff: float) -> None:
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+
+    def _evict_if_full(self, cutoff: float) -> None:
+        if len(self._buckets) < self.max_keys:
+            return
+        expired = [key for key, bucket in self._buckets.items() if bucket[-1] <= cutoff]
+        for key in expired:
+            del self._buckets[key]
+        while len(self._buckets) >= self.max_keys:
+            self._buckets.pop(next(iter(self._buckets)))
+
+    def check(self, rules: tuple[tuple[str, int], ...]) -> int | None:
+        now = self.clock()
+        cutoff = now - self.window_seconds
+        retry_after = 0
+        for key, limit in rules:
+            bucket = self._buckets.get(key)
+            if bucket is None:
+                continue
+            self._prune(bucket, cutoff)
+            if not bucket:
+                del self._buckets[key]
+                continue
+            if len(bucket) >= limit:
+                wait = math.ceil(bucket[0] + self.window_seconds - now)
+                retry_after = max(retry_after, max(1, wait))
+        if retry_after > 0:
+            return retry_after
+        for key, _ in rules:
+            bucket = self._buckets.pop(key, None)
+            if bucket is None:
+                self._evict_if_full(cutoff)
+                bucket = deque()
+            bucket.append(now)
+            self._buckets[key] = bucket
+        return None
+
+
+def client_ip(request: Request) -> str:
+    # 生产环境由 nginx 覆写 X-Real-IP 为真实对端地址；非法值或直连时回退到 client.host。
+    forwarded = request.headers.get("X-Real-IP", "").strip()
+    if forwarded:
+        try:
+            return str(ipaddress.ip_address(forwarded))
+        except ValueError:
+            pass
+    return request.client.host if request.client else "unknown"
+
+
+def enforce_auth_rate_limit(
+    request: Request, rules: tuple[tuple[str, int], ...]
+) -> None:
+    retry_after = request.app.state.auth_rate_limiter.check(rules)
+    if retry_after is not None:
+        raise APIError(
+            429,
+            "RATE_LIMITED",
+            "请求过于频繁，请稍后重试",
+            retry_after=retry_after,
+        )
 
 
 def now_utc() -> datetime:
@@ -31,6 +117,10 @@ def token_digest(token: str) -> bytes:
 async def initialize_auth(application: FastAPI) -> None:
     # 骨架资源有限，先串行执行密码计算；生产参数仍须在目标服务器实测。
     application.state.password_gate = asyncio.Semaphore(1)
+    application.state.auth_rate_limiter = SlidingWindowLimiter()
+    application.state.login_ip_limit = LOGIN_IP_LIMIT
+    application.state.login_account_limit = LOGIN_ACCOUNT_LIMIT
+    application.state.register_ip_limit = REGISTER_IP_LIMIT
     application.state.dummy_password_hash = await run_in_threadpool(
         passwords.hash, secrets.token_urlsafe(32)
     )
@@ -120,6 +210,10 @@ def issue_session(session: AsyncSession, user: User) -> AuthResult:
 async def register(
     credentials: Credentials, request: Request, session: DatabaseSession
 ):
+    enforce_auth_rate_limit(
+        request,
+        ((f"register:ip:{client_ip(request)}", request.app.state.register_ip_limit),),
+    )
     encoded = await password_work(
         request, passwords.hash, credentials.password.get_secret_value()
     )
@@ -144,19 +238,39 @@ async def register(
 
 @router.post("/login", response_model=AuthResult)
 async def login(credentials: Credentials, request: Request, session: DatabaseSession):
+    username = credentials.username.lower()
+    enforce_auth_rate_limit(
+        request,
+        (
+            (f"login:ip:{client_ip(request)}", request.app.state.login_ip_limit),
+            (f"login:account:{username}", request.app.state.login_account_limit),
+        ),
+    )
     async with session.begin():
+        row = (
+            await session.execute(
+                select(User.user_id, User.password_hash).where(
+                    User.username == username
+                )
+            )
+        ).one_or_none()
+    user_id, stored_hash = row if row is not None else (None, None)
+    # 未知账号也执行哈希校验，避免直接跳过昂贵运算；校验期间不占用数据库连接。
+    encoded = stored_hash or request.app.state.dummy_password_hash
+    valid, replacement = await password_work(
+        request,
+        passwords.verify_and_update,
+        credentials.password.get_secret_value(),
+        encoded,
+    )
+    if not valid or user_id is None:
+        raise APIError(401, "INVALID_CREDENTIALS", "用户名或密码错误")
+    async with session.begin():
+        # 哈希计算期间账号可能被改密或删除，写入会话前加行锁复核。
         user = await session.scalar(
-            select(User).where(User.username == credentials.username.lower())
+            select(User).where(User.user_id == user_id).with_for_update()
         )
-        # 未知账号也执行哈希校验，避免直接跳过昂贵运算。
-        encoded = user.password_hash if user else request.app.state.dummy_password_hash
-        valid, replacement = await password_work(
-            request,
-            passwords.verify_and_update,
-            credentials.password.get_secret_value(),
-            encoded,
-        )
-        if not valid or user is None:
+        if user is None or user.password_hash != stored_hash:
             raise APIError(401, "INVALID_CREDENTIALS", "用户名或密码错误")
         if replacement is not None:
             user.password_hash = replacement

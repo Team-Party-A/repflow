@@ -48,7 +48,7 @@ enum AutomaticRepExercise: String, CaseIterable {
         case .row:
             .init(
                 signal: .accelerationMagnitude, baselineTime: 0.75, polarity: -1, threshold: 0.18,
-                minimumInterval: 0.93)
+                minimumInterval: 0.93, usesCadence: true)
         case .lunge:
             .init(signal: .accelerationMagnitude, threshold: 0.135, minimumInterval: 1.08)
         case .tricepsExtension:
@@ -106,6 +106,7 @@ struct MotionPulseRepCounter {
         var polarity: Double = 1
         let threshold: Double
         let minimumInterval: Double
+        var usesCadence = false
     }
 
     private struct FilterState {
@@ -121,6 +122,8 @@ struct MotionPulseRepCounter {
     private var previousTime: Double?
     private var pulseStart: Double?
     private var lastCountedPulseStart: Double?
+    private var lastPeriod: Double?
+    private var reachedThreshold = false
     private var filter: FilterState?
     private var finished = false
 
@@ -137,10 +140,12 @@ struct MotionPulseRepCounter {
         guard previousTime == nil || interval > 0 else { return }
         previousTime = time
 
-        if interval > 0.20 {
+        if RepTiming.isGap(interval, at: time) {
             gapCount += 1
             filter = nil
             pulseStart = nil
+            lastPeriod = nil
+            lastCountedPulseStart = nil
         }
 
         guard var state = filter else {
@@ -170,17 +175,37 @@ struct MotionPulseRepCounter {
         let deviation = (state.smoothed - state.baseline) * profile.polarity
 
         if let start = pulseStart {
+            if deviation > profile.threshold { reachedThreshold = true }
             guard deviation < profile.threshold * 0.22 else { return }
             pulseStart = nil
-            if time - start <= 1.60,
-                lastCountedPulseStart.map({ start - $0 >= profile.minimumInterval }) ?? true
+            // A weaker signal must persist for at least one smoothing time.
+            let duration = time - start
+            let tolerance = RepTiming.tolerance(at: time)
+            let minimum = profile.minimumInterval - RepTiming.tolerance(at: start)
+            if reachedThreshold || duration >= profile.smoothingTime - tolerance,
+                duration <= 1.60 + tolerance,
+                lastCountedPulseStart.map({ start - $0 >= minimum }) ?? true
             {
                 count += 1
+                // A weak row cannot by itself authorize another weak row.
+                lastPeriod = reachedThreshold ? lastCountedPulseStart.map { start - $0 } : nil
                 lastCountedPulseStart = start
             }
-        } else if deviation > profile.threshold {
+        } else if deviation > profile.threshold || matchesCadence(deviation, at: time) {
             pulseStart = time
+            reachedThreshold = deviation > profile.threshold
         }
+    }
+
+    // A partial return can attenuate the next row. Require two previous onsets
+    // and a close match to their spacing before admitting a near-threshold pulse.
+    private func matchesCadence(_ deviation: Double, at time: Double) -> Bool {
+        guard profile.usesCadence, deviation > 0.95 * profile.threshold,
+            let last = lastCountedPulseStart, let period = lastPeriod, period <= 3.2
+        else { return false }
+        let elapsed = time - last
+        return elapsed >= profile.minimumInterval - RepTiming.tolerance(at: time)
+            && abs(elapsed - period) <= 0.15 * period
     }
 
     mutating func finish() -> Int {

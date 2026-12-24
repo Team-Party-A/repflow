@@ -97,9 +97,10 @@ private struct SessionCard: View {
             )
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(Palette.text2)
+            let labels = SetNumbering.labels(isWarmup: session.sets.map(\.isWarmup))
             ForEach(Array(session.sets.enumerated()), id: \.element.setID) { index, set in
                 HStack(spacing: 12) {
-                    Text("\(index + 1)")
+                    Text(labels[index])
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(Palette.text2)
                         .frame(width: 26, height: 26)

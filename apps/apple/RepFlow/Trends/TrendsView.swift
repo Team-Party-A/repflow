@@ -124,9 +124,11 @@ private struct ExerciseList: View {
                             .foregroundStyle(Palette.text)
                             .multilineTextAlignment(.leading)
                         Spacer(minLength: 8)
-                        Text("\(item.setCount) 组 · \(item.totalReps) 次")
-                            .font(.subheadline).monospacedDigit()
-                            .foregroundStyle(Palette.text2)
+                        Text(
+                            item.setCount == 0 ? "仅热身" : "\(item.setCount) 组 · \(item.totalReps) 次"
+                        )
+                        .font(.subheadline).monospacedDigit()
+                        .foregroundStyle(Palette.text2)
                         Image(systemName: "chevron.right")
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(Palette.text2)

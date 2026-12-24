@@ -21,7 +21,7 @@ extension Workout {
     }
 
     var totalReps: Int {
-        sets.reduce(0) { $0 + $1.finalRepCount }
+        workingSets.reduce(0) { $0 + $1.finalRepCount }
     }
 }
 
@@ -42,6 +42,25 @@ enum FailureHint {
         default:
             return "后端没有接受这次训练，可以修改后重新保存"
         }
+    }
+}
+
+/// 组号：热身组显示「热」，正式组跳过热身组从 1 连续编号
+enum SetNumbering {
+    static let warmup = "热"
+
+    static func labels(isWarmup: [Bool]) -> [String] {
+        var number = 0
+        return isWarmup.map { warmup in
+            if warmup { return Self.warmup }
+            number += 1
+            return "\(number)"
+        }
+    }
+
+    /// 句子里的说法：「热身组」或「第 2 组」
+    static func phrase(_ label: String) -> String {
+        label == warmup ? "热身组" : "第 \(label) 组"
     }
 }
 
@@ -88,7 +107,7 @@ enum HistoryFormat {
     static func rowSubtitle(of workout: Workout, calendar: Calendar = .current) -> String {
         let source = workout.origin == .watch ? " · 手表" : ""
         return
-            "\(time(workout.startedAt, calendar: calendar))\(source) · \(workout.exerciseIDs.count) 个动作 · \(workout.sets.count) 组"
+            "\(time(workout.startedAt, calendar: calendar))\(source) · \(workout.exerciseIDs.count) 个动作 · \(workout.workingSets.count) 组"
     }
 
     /// 详情页副标题：有结束时间给完整时间段，否则只有开始时间；末尾标来源

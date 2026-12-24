@@ -1,15 +1,20 @@
 import asyncio
+import threading
 from datetime import UTC, datetime, timedelta
+from time import monotonic
 from uuid import UUID, uuid4
 
 import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import event, inspect, select, text
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import delete, event, inspect, select, text
 from sqlalchemy.exc import DataError, IntegrityError, OperationalError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app import auth
+from app.main import HEALTH_TIMEOUT_SECONDS, create_app
 from app.models import Base, LoginSession, User
 
 PASSWORD = " account test passphrase "
@@ -656,3 +661,255 @@ async def test_change_password_rejects_session_revoked_during_hashing(
         assert (
             await session.get(LoginSession, auth.token_digest(second["access_token"]))
         ).revoked_at is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mutation", ["password_changed", "user_deleted"])
+async def test_login_rechecks_account_and_password_hash_before_issuing_session(
+    account_client, monkeypatch, mutation
+):
+    application, client = account_client
+    registered = (await register(client)).json()
+    user_id = UUID(registered["user_id"])
+    original = auth.password_work
+
+    async def mutate_after_verify(request, function, *arguments):
+        result = await original(request, function, *arguments)
+        if function == auth.passwords.verify_and_update:
+            async with (
+                application.state.database_sessions() as session,
+                session.begin(),
+            ):
+                if mutation == "password_changed":
+                    user = await session.get(User, user_id)
+                    user.password_hash = auth.passwords.hash("updated password 2026")
+                else:
+                    await session.execute(
+                        delete(LoginSession).where(LoginSession.user_id == user_id)
+                    )
+                    await session.execute(delete(User).where(User.user_id == user_id))
+        return result
+
+    monkeypatch.setattr(auth, "password_work", mutate_after_verify)
+    response = await client.post(
+        "/api/v1/auth/login", json={"username": "account_one", "password": PASSWORD}
+    )
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "INVALID_CREDENTIALS"
+    async with application.state.database_sessions() as session:
+        expected_sessions = 1 if mutation == "password_changed" else 0
+        assert (
+            len((await session.scalars(select(LoginSession))).all())
+            == expected_sessions
+        )
+
+
+@pytest.mark.asyncio
+async def test_login_releases_db_connection_while_password_work_runs(
+    account_database, monkeypatch
+):
+    settings, schema, _, _ = account_database
+    engine = create_async_engine(
+        settings.url,
+        connect_args={"options": f"-c search_path={schema}"},
+        pool_size=2,
+        max_overflow=0,
+        pool_timeout=HEALTH_TIMEOUT_SECONDS,
+        hide_parameters=True,
+    )
+    application = create_app(settings)
+    waiting = 0
+    all_waiting = asyncio.Event()
+    release = threading.Event()
+    original_work = auth.password_work
+
+    async def tracked_work(request, function, *arguments):
+        nonlocal waiting
+        if function == auth.passwords.verify_and_update:
+            waiting += 1
+            if waiting == 3:
+                all_waiting.set()
+        return await original_work(request, function, *arguments)
+
+    def blocking_verify(password, encoded):
+        assert release.wait(5)
+        return False, None
+
+    monkeypatch.setattr(auth, "password_work", tracked_work)
+    monkeypatch.setattr(auth.passwords, "verify_and_update", blocking_verify)
+    try:
+        async with application.router.lifespan_context(application):
+            application.state.database_sessions = async_sessionmaker(
+                engine, expire_on_commit=False
+            )
+            async with AsyncClient(
+                transport=ASGITransport(app=application), base_url="https://test"
+            ) as client:
+                token = (await register(client)).json()["access_token"]
+                # 启动 3 个并发登录超过 pool_size=2，若占连接会阻塞读列表与 /health。
+                logins = [
+                    asyncio.create_task(
+                        client.post(
+                            "/api/v1/auth/login",
+                            headers={"X-Real-IP": f"198.51.100.{index}"},
+                            json={"username": f"missing_{index}", "password": PASSWORD},
+                        )
+                    )
+                    for index in range(1, 4)
+                ]
+                await asyncio.wait_for(all_waiting.wait(), timeout=2)
+                assert engine.pool.checkedout() == 0
+                workouts = await asyncio.wait_for(
+                    client.get("/api/v1/workouts", headers=bearer(token)), timeout=1
+                )
+                health = await asyncio.wait_for(client.get("/health"), timeout=1)
+                assert engine.pool.checkedout() == 0
+                assert workouts.status_code == 200
+                assert health.status_code == 200 and health.json() == {"status": "ok"}
+                release.set()
+                responses = await asyncio.gather(*logins)
+                assert [item.status_code for item in responses] == [401, 401, 401]
+    finally:
+        release.set()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_sixty_concurrent_logins_do_not_starve_workouts_or_health(
+    account_database,
+):
+    settings, schema, _, _ = account_database
+    engine = create_async_engine(
+        settings.url,
+        connect_args={"options": f"-c search_path={schema}"},
+        pool_size=2,
+        max_overflow=0,
+        pool_timeout=HEALTH_TIMEOUT_SECONDS,
+        hide_parameters=True,
+    )
+    application = create_app(settings)
+    try:
+        async with application.router.lifespan_context(application):
+            application.state.database_sessions = async_sessionmaker(
+                engine, expire_on_commit=False
+            )
+            async with AsyncClient(
+                transport=ASGITransport(app=application), base_url="https://test"
+            ) as client:
+                token = (await register(client)).json()["access_token"]
+                batch_started = monotonic()
+                logins = [
+                    asyncio.create_task(
+                        client.post(
+                            "/api/v1/auth/login",
+                            headers={"X-Real-IP": f"203.0.113.{index}"},
+                            json={"username": f"unknown_{index}", "password": PASSWORD},
+                        )
+                    )
+                    for index in range(1, 61)
+                ]
+                await asyncio.sleep(0.05)
+                read_started = monotonic()
+                workouts = await client.get("/api/v1/workouts", headers=bearer(token))
+                read_elapsed = monotonic() - read_started
+                health_started = monotonic()
+                health = await client.get("/health")
+                health_elapsed = monotonic() - health_started
+                responses = await asyncio.gather(*logins)
+                batch_elapsed = monotonic() - batch_started
+
+                assert workouts.status_code == 200
+                assert health.status_code == 200 and health.json() == {"status": "ok"}
+                assert all(item.status_code == 401 for item in responses)
+                assert read_elapsed < 0.5 and read_elapsed < batch_elapsed / 2
+                assert health_elapsed < 0.5 and health_elapsed < batch_elapsed / 2
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_login_and_register_rate_limits_return_429_without_hashing(
+    account_client, monkeypatch
+):
+    application, client = account_client
+    now = [1000.0]
+    application.state.auth_rate_limiter = auth.SlidingWindowLimiter(
+        window_seconds=60.0, clock=lambda: now[0]
+    )
+    application.state.login_account_limit = 2
+    application.state.login_ip_limit = 3
+    application.state.register_ip_limit = 2
+
+    hash_calls = []
+    original_work = auth.password_work
+
+    async def tracked_work(request, function, *arguments):
+        hash_calls.append(function.__name__)
+        return await original_work(request, function, *arguments)
+
+    monkeypatch.setattr(auth, "password_work", tracked_work)
+
+    # 注册按 IP 限流（上限 2），第 3 次直接 429 且不进入哈希计算。
+    for index in range(2):
+        res = await client.post(
+            "/api/v1/auth/register",
+            headers={"X-Real-IP": "198.51.100.10"},
+            json={"username": f"reg_user_{index}", "password": PASSWORD},
+        )
+        assert res.status_code == 201
+    before_limited_reg = len(hash_calls)
+    limited_reg = await client.post(
+        "/api/v1/auth/register",
+        headers={"X-Real-IP": "198.51.100.10"},
+        json={"username": "reg_user_2", "password": PASSWORD},
+    )
+    assert limited_reg.status_code == 429
+    assert limited_reg.headers["cache-control"] == "no-store"
+    assert int(limited_reg.headers["retry-after"]) == 60
+    assert limited_reg.json()["error"]["code"] == "RATE_LIMITED"
+    assert len(hash_calls) == before_limited_reg
+
+    # 登录按账号限流（跨 IP 仍拦下同一账号）与按 IP 限流。
+    for ip in ("198.51.100.11", "198.51.100.12"):
+        res = await client.post(
+            "/api/v1/auth/login",
+            headers={"X-Real-IP": ip},
+            json={"username": "reg_user_0", "password": "wrong password"},
+        )
+        assert res.status_code == 401
+    before_limited_login = len(hash_calls)
+    limited_account = await client.post(
+        "/api/v1/auth/login",
+        headers={"X-Real-IP": "198.51.100.13"},
+        json={"username": "REG_USER_0", "password": PASSWORD},
+    )
+    assert limited_account.status_code == 429
+    assert limited_account.headers["cache-control"] == "no-store"
+    assert int(limited_account.headers["retry-after"]) == 60
+    assert limited_account.json()["error"]["code"] == "RATE_LIMITED"
+    assert len(hash_calls) == before_limited_login
+
+    # 同 IP 访问不同账号触发 IP 限流（上限 3）。
+    for index in range(3):
+        res = await client.post(
+            "/api/v1/auth/login",
+            headers={"X-Real-IP": "198.51.100.20"},
+            json={"username": f"other_{index}", "password": "wrong password"},
+        )
+        assert res.status_code == 401
+    limited_ip = await client.post(
+        "/api/v1/auth/login",
+        headers={"X-Real-IP": "198.51.100.20"},
+        json={"username": "other_3", "password": "wrong password"},
+    )
+    assert limited_ip.status_code == 429
+    assert limited_ip.json()["error"]["code"] == "RATE_LIMITED"
+
+    # 窗口过后恢复正常登录。
+    now[0] += 60.0
+    recovered = await client.post(
+        "/api/v1/auth/login",
+        headers={"X-Real-IP": "198.51.100.13"},
+        json={"username": "reg_user_0", "password": PASSWORD},
+    )
+    assert recovered.status_code == 200

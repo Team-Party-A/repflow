@@ -6,6 +6,7 @@ struct HistoryView: View {
     let userID: UUID
 
     @EnvironmentObject private var uploads: UploadQueue
+    @EnvironmentObject private var workoutPull: WorkoutPull
     @EnvironmentObject private var inbox: WatchInbox
     @Query private var workouts: [Workout]
 
@@ -56,7 +57,7 @@ struct HistoryView: View {
                         ForEach(group.workouts) { workout in
                             WorkoutRow(
                                 workout: workout,
-                                recordCount: records[workout.workoutID]?.count ?? 0
+                                records: records[workout.workoutID] ?? []
                             ) {
                                 Task { await uploads.retry(userID: userID) }
                             }
@@ -66,6 +67,10 @@ struct HistoryView: View {
                 .padding(.horizontal, 20)
             }
             .pageBackground()
+            .refreshable {
+                await uploads.run(userID: userID)
+                await workoutPull.run(userID: userID)
+            }
             .navigationTitle("训练")
             .navigationDestination(for: UUID.self) { workoutID in
                 WorkoutDetailView(userID: userID, workoutID: workoutID)
@@ -85,57 +90,71 @@ struct HistoryView: View {
     }
 }
 
+/// 历史卡片：标题、时长、总重量、总次数、本次刷新的个人纪录（最多 2 条）和紧凑肌群图
 private struct WorkoutRow: View {
     let workout: Workout
-    let recordCount: Int
+    let records: [WorkoutRecord]
     let onRetry: () -> Void
 
     var body: some View {
         let status = workout.syncStatus
-        HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 10) {
             NavigationLink(value: workout.workoutID) {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(WorkoutCardSummary.title(for: workout))
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(Palette.text)
-                            .multilineTextAlignment(.leading)
-                        Text(
-                            "\(HistoryFormat.monthDay(workout.startedAt)) · \(HistoryFormat.rowSubtitle(of: workout))"
-                        )
-                        .font(.subheadline)
-                        .foregroundStyle(Palette.text2)
-                        WorkoutCardStats(workout: workout).padding(.vertical, 5)
-                        if recordCount > 0 {
-                            Label("个人纪录 \(recordCount) 项", systemImage: "trophy")
-                                .font(.footnote.weight(.semibold))
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .top, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(WorkoutCardSummary.title(for: workout))
+                                .font(.title3.weight(.bold))
                                 .foregroundStyle(Palette.text)
+                                .multilineTextAlignment(.leading)
+                            Text(
+                                "\(HistoryFormat.monthDay(workout.startedAt)) · \(HistoryFormat.rowSubtitle(of: workout))"
+                            )
+                            .font(.subheadline)
+                            .foregroundStyle(Palette.text2)
                         }
-                        if status == .failed {
-                            Text("同步失败 · 本地记录已保留")
-                                .font(.footnote)
-                                .foregroundStyle(Palette.red)
+                        Spacer(minLength: 0)
+                        if status != .failed { SyncChip(status: status) }
+                    }
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            WorkoutCardStats(workout: workout, stacked: true)
+                            ForEach(records.prefix(2), id: \.key) { record in
+                                Label(record.title, systemImage: "trophy.fill")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(Palette.text)
+                                    .lineLimit(1)
+                                    .accessibilityLabel("个人纪录：\(record.title)")
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        if !workout.sets.isEmpty {
+                            BodyMuscleMap(workouts: [workout], style: .compact)
+                                .frame(width: 120)
                         }
                     }
-                    Spacer(minLength: 0)
-                    if status != .failed { SyncChip(status: status) }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             if status == .failed {
-                Button(action: onRetry) {
-                    Label("重试", systemImage: "arrow.clockwise")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Palette.text)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 36)
-                        .background(Capsule().fill(Palette.raised))
+                HStack {
+                    Text("同步失败 · 本地记录已保留")
+                        .font(.footnote)
+                        .foregroundStyle(Palette.red)
+                    Spacer(minLength: 0)
+                    Button(action: onRetry) {
+                        Label("重试", systemImage: "arrow.clockwise")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Palette.text)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 36)
+                            .background(Capsule().fill(Palette.raised))
+                    }
                 }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(16)
         .card()
     }
 }

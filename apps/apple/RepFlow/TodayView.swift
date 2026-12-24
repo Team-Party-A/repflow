@@ -7,10 +7,11 @@ struct TodayView: View {
     @Query private var workouts: [Workout]
     @AppStorage private var goal: Int
     @State private var recording: Recording?
+    @State private var unfinished: LiveWorkout?
 
     private struct Recording: Identifiable {
         let id = UUID()
-        let sets: [DraftSet]
+        let workout: LiveWorkout
     }
 
     init(userID: UUID, openTraining: @escaping () -> Void) {
@@ -33,8 +34,12 @@ struct TodayView: View {
                             progress(now: now)
                         }
                     }
+                    Button("开始训练") { recording = Recording(workout: LiveWorkout()) }
+                        .buttonStyle(PrimaryButtonStyle())
                     NutritionDayView(userID: userID)
-                    TemplateShelf(userID: userID) { recording = Recording(sets: $0) }
+                    TemplateShelf(userID: userID) {
+                        recording = Recording(workout: LiveWorkout(planned: $0))
+                    }
                     if let latest = workouts.first {
                         NavigationLink {
                             WorkoutDetailView(userID: userID, workoutID: latest.workoutID)
@@ -45,19 +50,36 @@ struct TodayView: View {
                                     latest.startedAt.formatted(date: .abbreviated, time: .shortened)
                                 )
                                 Text(
-                                    "\(latest.exerciseIDs.count) 个动作 · \(latest.sets.count) 组 · \(latest.totalReps) 次"
+                                    "\(latest.exerciseIDs.count) 个动作 · \(latest.workingSets.count) 组 · \(latest.totalReps) 次"
                                 )
                             }.frame(maxWidth: .infinity, alignment: .leading).padding().card()
                         }.buttonStyle(.plain)
                     }
-                    Button("开始训练") { recording = Recording(sets: []) }
-                        .buttonStyle(PrimaryButtonStyle())
                 }.padding(.horizontal, 20).padding(.bottom)
             }
             .pageBackground()
             .navigationTitle("今天")
             .sheet(item: $recording) { draft in
-                ManualWorkoutView(userID: userID, initialSets: draft.sets)
+                ManualWorkoutView(userID: userID, workout: draft.workout)
+            }
+            // 上次训练没完成就被杀掉或切走了：回到今天页时提示接着练
+            .onAppear {
+                if recording == nil { unfinished = LiveWorkoutDraftStore(userID: userID).load() }
+            }
+            .alert(
+                "继续上次的训练？",
+                isPresented: Binding(
+                    get: { unfinished != nil }, set: { if !$0 { unfinished = nil } }),
+                presenting: unfinished
+            ) { workout in
+                Button("继续") { recording = Recording(workout: workout) }
+                Button("放弃", role: .destructive) {
+                    LiveWorkoutDraftStore(userID: userID).clear()
+                }
+            } message: { workout in
+                Text(
+                    "\(workout.startedAt.formatted(date: .omitted, time: .shortened)) 开始，已完成 \(workout.doneCount) / \(workout.totalCount) 组。"
+                )
             }
         }
     }
@@ -123,7 +145,20 @@ struct WeeklyGoalSetting: View {
     }
 }
 
+struct TemplateScrollPosition: Equatable {
+    let width: CGFloat
+    let offset: CGFloat
+
+    init?(contentWidth: CGFloat, viewport: CGRect) {
+        guard viewport.width > 0, contentWidth > viewport.width else { return nil }
+        width = min(viewport.width, max(24, viewport.width * viewport.width / contentWidth))
+        let progress = min(1, max(0, viewport.minX / (contentWidth - viewport.width)))
+        offset = progress * (viewport.width - width)
+    }
+}
+
 private struct TemplateShelf: View {
+    @State private var scrollPosition: TemplateScrollPosition?
     let userID: UUID
     let start: ([DraftSet]) -> Void
     @Environment(\.modelContext) private var context
@@ -140,9 +175,22 @@ private struct TemplateShelf: View {
         _templates = Query(filter: TrainingTemplate.owned(by: userID), sort: \TrainingTemplate.name)
     }
 
+    private func primaryMuscles(of exerciseIDs: [String]) -> String {
+        let primary = TrainingStats.muscleGroups(of: exerciseIDs).primary
+        return primary.isEmpty
+            ? "主要肌群 —" : "主要肌群 " + primary.map(\.displayName).joined(separator: "、")
+    }
+
     var body: some View {
         VStack(alignment: .leading) {
-            Text("我的模板").font(.headline)
+            HStack {
+                Text("我的模板").font(.headline)
+                Spacer()
+                if scrollPosition != nil {
+                    Label("左右滑动", systemImage: "arrow.left.and.right")
+                        .font(.caption).foregroundStyle(Palette.text2)
+                }
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
                     ForEach(templates) { template in
@@ -167,11 +215,16 @@ private struct TemplateShelf: View {
                             } label: {
                                 VStack(alignment: .leading) {
                                     Text(template.name).font(.headline)
-                                    Text("\(names.count) 个动作").font(.caption)
+                                    Text(
+                                        "\(names.count) 个动作 · \(targets.reduce(0) { $0 + $1.sets }) 组"
+                                    )
+                                    .font(.caption)
+                                    Text(primaryMuscles(of: names))
+                                        .font(.caption.weight(.semibold)).lineLimit(1)
                                     Text(
                                         names.prefix(2).map(ExerciseName.of).joined(separator: "、")
                                     )
-                                    .font(.caption).lineLimit(2)
+                                    .font(.caption).foregroundStyle(Palette.text2).lineLimit(2)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                             }.buttonStyle(.plain)
                         }.padding().frame(width: 175).card()
@@ -182,6 +235,25 @@ private struct TemplateShelf: View {
                         Label("新建模板", systemImage: "plus").padding().card()
                     }
                 }
+                .onGeometryChange(for: TemplateScrollPosition?.self) { proxy in
+                    guard let viewport = proxy.bounds(of: .scrollView(axis: .horizontal)) else {
+                        return nil
+                    }
+                    return TemplateScrollPosition(
+                        contentWidth: proxy.size.width, viewport: viewport)
+                } action: { position in
+                    scrollPosition = position
+                }
+            }
+            if let scrollPosition {
+                Capsule().fill(Palette.text2.opacity(0.2))
+                    .frame(height: 4)
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(Palette.text2)
+                            .frame(width: scrollPosition.width)
+                            .offset(x: scrollPosition.offset)
+                    }
+                    .accessibilityHidden(true)
             }
         }
         .sheet(isPresented: $creating) { TemplateEditor(userID: userID) }

@@ -6,6 +6,8 @@ import Foundation
 // （record_kind 恒为 actual，见 LocalModels），手表的候选组确认后才发到手机，回放数据不入库，
 // 所以这里不需要再过滤；以后本地表若混入其他来源，要在 `workouts(in:)` 里排除。
 
+// 热身组（#188）不计入组数、次数、总重量、肌群负荷和最大重量，一律从 `workingSets` 取数。
+
 /// 统计区间。周一为一周第一天，按设备当前时区。
 enum StatsPeriod: CaseIterable {
     case week
@@ -65,8 +67,9 @@ struct StatsTotals: Equatable {
     mutating func add(_ workout: Workout) {
         workoutCount += 1
         durationSeconds += TrainingStats.duration(of: workout) ?? 0
-        setCount += workout.sets.count
-        for set in workout.sets {
+        let sets = workout.workingSets
+        setCount += sets.count
+        for set in sets {
             totalReps += set.finalRepCount
             volumeGrams += TrainingStats.volumeGrams(of: set)
         }
@@ -109,12 +112,12 @@ struct ExerciseSummary: Equatable {
 /// 某个动作在一次训练里的全部组
 struct ExerciseSession {
     let workout: Workout
-    /// 按 position 排序
+    /// 按 position 排序，含热身组
     let sets: [WorkoutSet]
 
     /// 本次该动作的最大重量；没有填过正数重量时为 nil
     var maxWeightGrams: Int? {
-        sets.compactMap(\.weightGrams).filter { $0 > 0 }.max()
+        sets.filter { !$0.isWarmup }.compactMap(\.weightGrams).filter { $0 > 0 }.max()
     }
 }
 
@@ -169,7 +172,7 @@ enum TrainingStats {
     /// 六个肌群各一项（没练到的为 0）。主肌群计全量，次肌群计一半；字典里没有的动作不计
     static func muscleLoad(of workouts: [Workout], metric: MuscleMetric) -> [MuscleGroup: Double] {
         var load = Dictionary(uniqueKeysWithValues: MuscleGroup.allCases.map { ($0, 0.0) })
-        for set in workouts.flatMap(\.sets) {
+        for set in workouts.flatMap(\.workingSets) {
             guard let exercise = ExerciseCatalog.exercise(id: set.exerciseID) else { continue }
             let amount: Double =
                 switch metric {
@@ -183,13 +186,28 @@ enum TrainingStats {
         return load
     }
 
-    /// 本期练过的动作，按组数降序；组数相同按总次数降序，再按 exercise_id 保证顺序稳定
+    /// 这些动作练到的肌群，按 `MuscleGroup.allCases` 排序。某个肌群只要是其中一个动作的
+    /// 主肌群就算主要肌群，不再重复列进次要肌群；字典里没有的动作不计
+    static func muscleGroups(of exerciseIDs: [String]) -> (
+        primary: [MuscleGroup], secondary: [MuscleGroup]
+    ) {
+        let exercises = exerciseIDs.compactMap(ExerciseCatalog.exercise(id:))
+        let primary = Set(exercises.flatMap(\.primaryMuscles))
+        let secondary = Set(exercises.flatMap(\.secondaryMuscles)).subtracting(primary)
+        return (
+            MuscleGroup.allCases.filter(primary.contains),
+            MuscleGroup.allCases.filter(secondary.contains)
+        )
+    }
+
+    /// 本期练过的动作，组数和次数只算正式组；只做过热身组的动作也列出（组数为 0），
+    /// 否则进不了它的历史。按组数降序；组数相同按总次数降序，再按 exercise_id 保证顺序稳定
     static func exerciseSummaries(of workouts: [Workout]) -> [ExerciseSummary] {
         var sets: [String: Int] = [:]
         var reps: [String: Int] = [:]
         for set in workouts.flatMap(\.sets) {
-            sets[set.exerciseID, default: 0] += 1
-            reps[set.exerciseID, default: 0] += set.finalRepCount
+            sets[set.exerciseID, default: 0] += set.isWarmup ? 0 : 1
+            reps[set.exerciseID, default: 0] += set.isWarmup ? 0 : set.finalRepCount
         }
         return sets.map { id, count in
             ExerciseSummary(exerciseID: id, setCount: count, totalReps: reps[id] ?? 0)

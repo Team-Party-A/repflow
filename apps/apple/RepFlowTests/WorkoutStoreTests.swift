@@ -70,4 +70,41 @@ final class WorkoutStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.orderedSets[0].finalRepCount, 12)
         XCTAssertFalse(reloaded.isSynced)
     }
+
+    // #186：手机端完成训练要写结束时间，否则周目标和趋势时长永远是 0 分钟
+    func testFinishedPhoneWorkoutKeepsEndTimeAndCountsTowardWeeklyMinutes() throws {
+        // 固定 UTC 日历和周三中午的结束时刻，结果不随运行时刻变化
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let endedAt = try XCTUnwrap(
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 12)))
+        let startedAt = endedAt.addingTimeInterval(-30 * 60)
+        try store(for: userA).create(
+            startedAt: startedAt, endedAt: endedAt, timeZone: "Asia/Shanghai", origin: .phone,
+            sets: [
+                WorkoutSet(
+                    position: 0, exerciseID: "push_up", finalRepCount: 20, recordSource: .manual)
+            ])
+
+        let reloaded = try XCTUnwrap(try store(for: userA).workouts().first)
+        let reloadedEnd = try XCTUnwrap(reloaded.endedAt)
+        XCTAssertGreaterThanOrEqual(reloadedEnd, reloaded.startedAt)
+        XCTAssertEqual(TrainingStats.duration(of: reloaded) ?? 0, 30 * 60, accuracy: 1)
+
+        let snapshot = try XCTUnwrap(
+            try ModelContext(container).fetch(FetchDescriptor<UploadTask>()).first?.requestSnapshot)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: snapshot) as? [String: Any])
+        XCTAssertTrue(body["ended_at"] is String)
+
+        let week = TrainingWeek(
+            sessions: [(reloaded.startedAt, reloaded.endedAt)], now: endedAt, calendar: calendar)
+        XCTAssertEqual(week.minutes, 30)
+    }
+
+    // 修复前已经存在的手动训练不回填结束时间
+    func testWorkoutCreatedWithoutEndTimeStaysUnknown() throws {
+        let workout = try createCurlWorkout(in: store(for: userA))
+        XCTAssertNil(workout.endedAt)
+        XCTAssertNil(TrainingStats.duration(of: workout))
+    }
 }

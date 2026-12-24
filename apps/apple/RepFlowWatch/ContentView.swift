@@ -10,10 +10,15 @@ struct ContentView: View {
     @State private var trialCounting = false
     @State private var weightText = ""
     @State private var weightError: String?
+    @State private var editingWeight = false
     @State private var confirmDiscard = false
     @State private var confirmEnd = false
 
     init(transfer: RecordingTransfer = .shared) { self.transfer = transfer }
+
+    private var automaticSetActive: Bool {
+        training.phase == .active && training.current?.candidate?.automaticCurl == true
+    }
 
     var body: some View {
         NavigationStack {
@@ -43,9 +48,11 @@ struct ContentView: View {
                 }
                 .padding(.horizontal, 8).padding(.bottom, 16)
             }
+            // 开组前可能已滚到重量输入区，计次时从组号开始显示。
+            .id(automaticSetActive)
             .background(Color("ground"))
             .foregroundStyle(Color("text"))
-            .navigationTitle("RepFlow")
+            .navigationTitle(automaticSetActive ? "" : "RepFlow")
             .onAppear {
                 if exerciseID.isEmpty { exerciseID = training.current?.sets.last?.exerciseID ?? "" }
             }
@@ -90,6 +97,20 @@ struct ContentView: View {
         }
     }
 
+    private func weightButton(_ change: WeightAdjustment) -> some View {
+        let next = change.applying(to: weightText)
+        let title = change == .increase ? "增加 0.5 千克" : (next == "" ? "清空重量" : "减少 0.5 千克")
+        return action(
+            title, icon: change == .increase ? "plus" : "minus",
+            enabled: next != nil, symbolOnly: true
+        ) {
+            // 长按可能复用同一个回调，每次都要从最新重量继续调整。
+            if let updated = change.applying(to: weightText) { weightText = updated }
+        }
+        .frame(width: 40)
+        .buttonRepeatBehavior(.enabled)
+    }
+
     @ViewBuilder private var phaseContent: some View {
         switch training.phase {
         case .choose, .rest:
@@ -111,10 +132,40 @@ struct ContentView: View {
             if selectedCounter?.isTrial == true, training.current?.sets.isEmpty != false {
                 Toggle("试用自动计次", isOn: $trialCounting).font(.footnote)
             }
+            let mode = selectedCounter.flatMap {
+                $0.isTrial && !isTrialCountingEnabled ? nil : $0
+            }
             if let exercise = ExerciseCatalog.exercise(id: exerciseID) {
+                if mode == nil { localNotice }
                 VStack(alignment: .leading) {
                     Text(weightLabel(exercise.load)).font(.footnote)
-                    TextField("重量（可不填）", text: $weightText)
+                    HStack(spacing: 4) {
+                        weightButton(.decrease)
+                        Button {
+                            editingWeight = true
+                        } label: {
+                            Text(weightText.isEmpty ? "可选" : weightText)
+                                .lineLimit(1).minimumScaleFactor(0.5).monospacedDigit()
+                                .foregroundStyle(Color(weightText.isEmpty ? "text2" : "text"))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .background(Color("raised"), in: RoundedRectangle(cornerRadius: 10))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(weightLabel(exercise.load))
+                        .accessibilityValue(weightText.isEmpty ? "未填写" : weightText)
+                        .sheet(isPresented: $editingWeight) {
+                            ScrollView {
+                                Text(weightLabel(exercise.load)).font(.footnote)
+                                TextField("重量（可不填）", text: $weightText)
+                                Button("完成") { editingWeight = false }
+                                Button("清空重量") {
+                                    weightText = ""
+                                    editingWeight = false
+                                }
+                            }
+                        }
+                        weightButton(.increase)
+                    }
                     if let weightError {
                         Text(weightError).font(.footnote).foregroundStyle(Color("red"))
                     }
@@ -127,13 +178,10 @@ struct ContentView: View {
                 }
             }
             action(
-                "开始第 \((training.current?.sets.count ?? 0) + 1) 组", icon: "play.fill",
+                "开始第 \(training.currentSetNumber) 组", icon: "play.fill",
                 primary: true, enabled: ExerciseCatalog.exercise(id: exerciseID) != nil
             ) {
                 guard training.current?.candidate == nil else { return }
-                let mode = selectedCounter.flatMap {
-                    $0.isTrial && !isTrialCountingEnabled ? nil : $0
-                }
                 let grams: Int?
                 do throws(SetInput.ValidationError) {
                     grams = try SetInput.weightGrams(from: weightText)
@@ -154,17 +202,15 @@ struct ContentView: View {
                     sampling.start(candidate.id, mode: mode)
                 }
             }
-            if let selectedCounter, selectedCounter.isTrial, isTrialCountingEnabled {
+            if let mode, mode.isTrial {
                 Label(
-                    selectedCounter.usesRelatedExerciseData
+                    mode.usesRelatedExerciseData
                         ? "相近动作规则 · 请核对次数" : "试用估计 · 请核对次数",
                     systemImage: "applewatch"
                 ).font(.footnote)
-            } else if selectedCounter?.isTrial == false {
+            } else if mode != nil {
                 Label("自动计次 · 核对保存后同步到手机", systemImage: "applewatch")
                     .font(.footnote)
-            } else if !exerciseID.isEmpty {
-                localNotice
             }
             if training.phase == .rest { endWorkoutButton }
             if training.phase == .choose {
@@ -187,25 +233,29 @@ struct ContentView: View {
             }
         case .active:
             if let candidate = training.current?.candidate {
-                Text(exerciseName(candidate.exerciseID)).font(.headline)
-                if let bpm = health.bpm {
-                    HStack {
-                        Label("\(bpm) bpm", systemImage: "heart.fill").foregroundStyle(.pink)
-                        if let kcal = health.kcal { Text("\(kcal) kcal") }
-                    }.font(.footnote).monospacedDigit()
-                }
-                if candidate.automaticCurl == true {
-                    automaticControls(candidate)
-                } else {
-                    Text("第 \((training.current?.sets.count ?? 0) + 1) 组 · 手动训练").font(.footnote)
-                    Text("\(candidate.reps) 次").font(.system(size: 54, weight: .heavy))
-                        .fontWidth(.compressed).monospacedDigit()
-                    repAdjustments(candidate)
-                    HStack {
-                        Text("已用时间")
-                        Text(candidate.startedAt, style: .timer).monospacedDigit()
-                    }.font(.footnote)
-                    action("结束本组", icon: "stop.fill") { training.endSet() }
+                VStack(spacing: automaticSetActive ? 6 : 12) {
+                    let name = exerciseName(candidate.exerciseID)
+                    Text(automaticSetActive ? "\(name) · 第 \(training.currentSetNumber) 组" : name)
+                        .font(.headline).lineLimit(1).minimumScaleFactor(0.65)
+                    if let bpm = health.bpm {
+                        HStack {
+                            Label("\(bpm) bpm", systemImage: "heart.fill").foregroundStyle(.pink)
+                            if let kcal = health.kcal { Text("\(kcal) kcal") }
+                        }.font(.footnote).monospacedDigit().minimumScaleFactor(0.8)
+                    }
+                    if automaticSetActive {
+                        automaticControls(candidate)
+                    } else {
+                        Text("第 \(training.currentSetNumber) 组 · 手动训练").font(.footnote)
+                        Text("\(candidate.reps) 次").font(.system(size: 54, weight: .heavy))
+                            .fontWidth(.compressed).monospacedDigit()
+                        repAdjustments(candidate)
+                        HStack {
+                            Text("已用时间")
+                            Text(candidate.startedAt, style: .timer).monospacedDigit()
+                        }.font(.footnote)
+                        action("结束本组", icon: "stop.fill") { training.endSet() }
+                    }
                 }
                 endWorkoutButton
             }
@@ -275,9 +325,12 @@ struct ContentView: View {
                 Text("正在准备运动采样，请先保持静止。")
                 Button("取消本组") { confirmDiscard = true }
             case .counting:
-                Text("估计次数").font(.footnote)
-                Text("\(sampling.count) 次").font(.system(size: 62, weight: .heavy))
-                    .monospacedDigit()
+                HStack(spacing: 6) {
+                    Text("估计次数").font(.footnote).foregroundStyle(Color("text2"))
+                        .fixedSize()
+                    Text("\(sampling.count) 次").font(.system(size: 40, weight: .heavy))
+                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.4)
+                }
                 action("结束本组", icon: "stop.fill") {
                     sampling.stop()
                     if case .stopped(let end) = sampling.phase {
@@ -329,8 +382,13 @@ struct ContentView: View {
     }
 
     private var localNotice: some View {
-        Label("手动记录 · 仅保存在手表", systemImage: "applewatch")
-            .font(.footnote).foregroundStyle(Color("text2"))
+        VStack(spacing: 3) {
+            Text(selectedCounter == nil ? "仅手动 · 仅保存在手表" : "手动记录 · 仅保存在手表")
+                .fontWeight(.semibold)
+            Text("需要同步请在手机手动记录").foregroundStyle(Color("text2"))
+        }
+        .font(.footnote).multilineTextAlignment(.center).fixedSize(
+            horizontal: false, vertical: true)
     }
 
     private var endWorkoutButton: some View {
@@ -353,6 +411,29 @@ struct ContentView: View {
             .foregroundStyle(primary ? Color.black : Color("text"))
         }
         .buttonStyle(.plain).accessibilityLabel(title).disabled(!enabled).opacity(enabled ? 1 : 0.4)
+    }
+}
+
+enum WeightAdjustment {
+    case increase, decrease
+
+    // nil 表示该方向不可调整；空字符串表示从明确的 0 kg 退回未填写。
+    func applying(to text: String) -> String? {
+        let grams: Int?
+        do {
+            grams = try SetInput.weightGrams(from: text)
+        } catch {
+            return nil
+        }
+        switch self {
+        case .increase:
+            let current = grams ?? 0
+            guard current < SetInput.maxWeightGrams else { return nil }
+            return SetInput.weightText(grams: min(current + 500, SetInput.maxWeightGrams))
+        case .decrease:
+            guard let grams else { return nil }
+            return grams == 0 ? "" : SetInput.weightText(grams: max(0, grams - 500))
+        }
     }
 }
 

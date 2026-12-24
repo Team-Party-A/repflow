@@ -50,6 +50,7 @@ struct SettingsView: View {
                     .card()
 
                     WeeklyGoalSetting(userID: account.userID)
+                    RestSetting(userID: account.userID)
                     Text("同步")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(Palette.text2)
@@ -70,6 +71,26 @@ struct SettingsView: View {
                             Label("立即上传", systemImage: "arrow.clockwise")
                         }
                         .buttonStyle(SecondaryButtonStyle())
+                    }
+
+                    Text("AI 助手")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Palette.text2)
+                        .padding(.leading, 4)
+                    NavigationLink {
+                        MCPGuideView(username: account.username)
+                    } label: {
+                        HStack {
+                            Label("接入 AI 助手（MCP）", systemImage: "sparkles")
+                                .foregroundStyle(Palette.text)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(Palette.text2)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
+                        .card()
                     }
 
                     Text("账号安全")

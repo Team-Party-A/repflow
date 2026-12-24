@@ -24,11 +24,13 @@ struct WorkoutDetailView: View {
 
     private enum SetSheet: Identifiable {
         case add
+        case notes
         case edit(setID: UUID)
 
         var id: String {
             switch self {
             case .add: "add"
+            case .notes: "notes"
             case .edit(let setID): setID.uuidString
             }
         }
@@ -81,13 +83,19 @@ struct WorkoutDetailView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Palette.text)
                 }
+                WorkoutNotesCard(note: workout.note, effort: workout.effort) { sheet = .notes }
                 WorkoutHeartSection(workout: workout)
+                if !workout.sets.isEmpty {
+                    BodyMuscleMap(workouts: [workout])
+                    muscleNames(of: workout)
+                }
                 Button("另存为模板") { savingTemplate = true }
                     .buttonStyle(SecondaryButtonStyle())
-                    .opacity(workout.sets.isEmpty ? 0.35 : 1)
-                    .disabled(workout.sets.isEmpty)
+                    .opacity(workout.workingSets.isEmpty ? 0.35 : 1)
+                    .disabled(workout.workingSets.isEmpty)
                     .sheet(isPresented: $savingTemplate) {
-                        let rows = workout.orderedSets.map {
+                        // 模板没有热身标记，带上热身组会变成正式的计划组
+                        let rows = workout.workingSets.map {
                             DraftSet(
                                 exerciseID: $0.exerciseID, reps: $0.finalRepCount,
                                 weightGrams: $0.weightGrams)
@@ -125,6 +133,30 @@ struct WorkoutDetailView: View {
         } message: {
             Text(deletionExplanation(for: workout))
         }
+    }
+
+    private func muscleNames(of workout: Workout) -> some View {
+        let groups = TrainingStats.muscleGroups(of: workout.workingSets.map(\.exerciseID))
+        let names = { (muscles: [MuscleGroup]) in
+            muscles.isEmpty ? "—" : muscles.map(\.displayName).joined(separator: "、")
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            muscleRow("主要肌群", names(groups.primary))
+            muscleRow("次要肌群", names(groups.secondary))
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+    }
+
+    private func muscleRow(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(label).font(.subheadline).foregroundStyle(Palette.text2)
+            Spacer(minLength: 12)
+            Text(value).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
+                .multilineTextAlignment(.trailing)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: 同步状态
@@ -173,13 +205,14 @@ struct WorkoutDetailView: View {
 
     private func group(_ exerciseID: String, of workout: Workout) -> some View {
         let sets = workout.orderedSets.filter { $0.exerciseID == exerciseID }
+        let labels = SetNumbering.labels(isWarmup: sets.map(\.isWarmup))
         return VStack(alignment: .leading, spacing: 8) {
             Text(ExerciseName.of(exerciseID))
                 .font(.headline)
                 .foregroundStyle(Palette.text)
                 .padding(.top, 6)
             ForEach(Array(sets.enumerated()), id: \.element.setID) { index, set in
-                SetRecordRow(number: index + 1, set: set) { sheet = .edit(setID: set.setID) }
+                SetRecordRow(label: labels[index], set: set) { sheet = .edit(setID: set.setID) }
                 if set.recordSource == .automatic, let metrics = set.repMetrics, !metrics.isEmpty {
                     WorkoutRepDetails(metrics: metrics)
                 }
@@ -200,14 +233,18 @@ struct WorkoutDetailView: View {
             SetFormView(title: "添加一组", initial: last, blankReps: true) { draft in
                 perform { try $0.addSet(draft, to: workout) }
             }
+        case .notes:
+            WorkoutNotesForm(note: workout.note ?? "", effort: workout.effort) { note, effort in
+                perform { try $0.updateNotes(of: workout, note: note, effort: effort) }
+            }
         case .edit(let setID):
             if let set = workout.sets.first(where: { $0.setID == setID }) {
-                let number =
-                    (workout.orderedSets.filter { $0.exerciseID == set.exerciseID }
-                        .firstIndex { $0.setID == setID } ?? 0) + 1
+                let siblings = workout.orderedSets.filter { $0.exerciseID == set.exerciseID }
+                let label = SetNumbering.labels(isWarmup: siblings.map(\.isWarmup))[
+                    siblings.firstIndex { $0.setID == setID } ?? 0]
                 let isLast = workout.sets.count == 1
                 SetFormView(
-                    title: "修正第 \(number) 组",
+                    title: "修正\(SetNumbering.phrase(label))",
                     initial: DraftSet(
                         id: set.setID, exerciseID: set.exerciseID, reps: set.finalRepCount,
                         weightGrams: set.weightGrams),
@@ -261,15 +298,15 @@ struct WorkoutDetailView: View {
 
 /// 组记录行：序号圆点、34 pt 次数、重量、来源与组时间、修正按钮（UI 规范第 4 节）
 private struct SetRecordRow: View {
-    let number: Int
+    let label: String
     let set: WorkoutSet
     let onEdit: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
-            Text("\(number)")
+            Text(label)
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(Palette.text2)
+                .foregroundStyle(set.isWarmup ? Palette.amber : Palette.text2)
                 .frame(width: 28, height: 28)
                 .background(Circle().fill(Palette.raised))
             HStack(alignment: .firstTextBaseline, spacing: 2) {
@@ -293,7 +330,7 @@ private struct SetRecordRow: View {
                     .foregroundStyle(Palette.text2)
                     .frame(width: 44, height: 44)
             }
-            .accessibilityLabel("修正\(ExerciseName.of(set.exerciseID))第 \(number) 组")
+            .accessibilityLabel("修正\(ExerciseName.of(set.exerciseID))\(SetNumbering.phrase(label))")
         }
         .padding(.leading, 16)
         .padding(.trailing, 6)

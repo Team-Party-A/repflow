@@ -247,3 +247,21 @@ class RenewalTests(unittest.TestCase):
         ):
             with self.subTest(rejected=rejected):
                 self.assertFalse(matched(rejected))
+
+    def test_nginx_tls_conf_rate_limits_auth_endpoints(self):
+        conf = (DEPLOY / "nginx.tls.conf").read_text(encoding="utf-8")
+        self.assertIn("zone=auth_login:10m rate=20r/m;", conf)
+        self.assertIn("zone=auth_register:10m rate=6r/m;", conf)
+        self.assertIn("location = /api/v1/auth/login {", conf)
+        self.assertIn("location = /api/v1/auth/register {", conf)
+        self.assertIn("limit_req_status 429;", conf)
+        self.assertIn("error_page 429 = @auth_rate_limited;", conf)
+        self.assertIn("proxy_set_header X-Real-IP $remote_addr;", conf)
+        self.assertIn("RATE_LIMITED", conf)
+        patterns = [
+            re.compile(match.group(1))
+            for match in re.finditer(r'location\s+~\s+"([^"]+)"', conf)
+        ]
+        for rejected in ("/api/v1/auth/login/extra", "/api/v1/auth/register/extra"):
+            with self.subTest(rejected=rejected):
+                self.assertFalse(any(pattern.search(rejected) for pattern in patterns))

@@ -1,3 +1,15 @@
+/// Core Motion timestamps are seconds since boot. Subtracting two rounded timestamps
+/// can put an exact boundary on either side of the limit, especially after long uptime.
+enum RepTiming {
+    static func tolerance(at timestamp: Double) -> Double {
+        min(1e-6, 2 * max(1, timestamp).ulp)
+    }
+
+    static func isGap(_ interval: Double, at timestamp: Double) -> Bool {
+        interval > 0.20 + tolerance(at: timestamp)
+    }
+}
+
 struct CurlRepCounter {
     struct Sample {
         let timestamp: Double
@@ -20,7 +32,6 @@ struct CurlRepCounter {
     }
 
     private static let windowSeconds = 0.20
-    private static let maximumGap = 0.20
     private static let minimumInterval = 0.90
     private static let quietRate = 0.20
     private static let minimumPeakRate = 1.50
@@ -28,6 +39,7 @@ struct CurlRepCounter {
     private static let returnFraction = 0.85
     private static let assistedReturnFraction = 0.70
     private static let minimumGravityCosine = 0.90
+    private static let minimumTurnReturn = 0.50
 
     private(set) var reps: [Rep] = []
     var count: Int { reps.count }
@@ -44,6 +56,7 @@ struct CurlRepCounter {
     private var reachedPeak = false
     private var liftStartedAt = 0.0
     private var liftPeakAt = 0.0
+    private var bottom: (angle: Double, sample: Sample, reachedPeak: Bool)?
 
     mutating func append(_ sample: Sample) {
         guard !isFinished, sample.timestamp.isFinite, sample.timestamp >= 0,
@@ -55,7 +68,7 @@ struct CurlRepCounter {
         let interval = previous.map { sample.timestamp - $0.timestamp } ?? 0
         guard previous == nil || interval > 0 else { return }
         previousSample = sample
-        if interval > Self.maximumGap {
+        if RepTiming.isGap(interval, at: sample.timestamp) {
             gapCount += 1
             phase = .waitingForQuiet
             window.removeAll(keepingCapacity: true)
@@ -75,21 +88,26 @@ struct CurlRepCounter {
             return
         case .ready:
             guard smoothRate > Self.quietRate, let previous else { return }
-            startGravity = previous.gravityG
-            liftStartedAt = previous.timestamp
-            liftPeakAt = sample.timestamp
-            angle = 0
-            highestAngle = 0
-            reachedPeak = false
-            phase = .moving
+            startLift(from: previous)
         case .moving:
             break
         }
 
         angle += smoothRate * interval
+        // A pause or a small bounce is not a new lift. Wait for both lift thresholds,
+        // then split at the low point so the next rep keeps its full rise.
+        if smoothRate >= Self.minimumPeakRate { bottom?.reachedPeak = true }
+        if let bottom, bottom.reachedPeak, angle - bottom.angle >= Self.minimumLift {
+            confirm(at: bottom.sample.timestamp)
+            let rise = angle - bottom.angle
+            startLift(from: bottom.sample)
+            angle = rise
+            reachedPeak = true
+        }
         if angle > highestAngle {
             highestAngle = angle
             liftPeakAt = sample.timestamp
+            bottom = nil
         }
         reachedPeak = reachedPeak || smoothRate >= Self.minimumPeakRate
         guard reachedPeak, highestAngle >= Self.minimumLift else {
@@ -104,16 +122,34 @@ struct CurlRepCounter {
             returned >= Self.assistedReturnFraction * highestAngle
             && Self.hasReturnedToStart(sample.gravityG, startGravity)
         guard returned >= Self.returnFraction * highestAngle || gravityConfirmsReturn else {
+            if returned >= Self.minimumLift, returned >= Self.minimumTurnReturn * highestAngle,
+                angle < (bottom?.angle ?? highestAngle)
+            {
+                bottom = (angle, sample, false)
+            }
             return
         }
         phase = .ready
-        if lastCountTime.map({ sample.timestamp - $0 >= Self.minimumInterval }) ?? true {
-            reps.append(
-                Rep(
-                    startedAt: liftStartedAt, peakAt: liftPeakAt, endedAt: sample.timestamp,
-                    amplitudeDegrees: highestAngle * 180 / .pi))
-            lastCountTime = sample.timestamp
-        }
+        confirm(at: sample.timestamp)
+    }
+
+    private mutating func startLift(from sample: Sample) {
+        startGravity = sample.gravityG
+        liftStartedAt = sample.timestamp
+        angle = 0
+        highestAngle = 0
+        reachedPeak = false
+        bottom = nil
+        phase = .moving
+    }
+
+    private mutating func confirm(at time: Double) {
+        if let lastCountTime, time - lastCountTime < Self.minimumInterval { return }
+        reps.append(
+            Rep(
+                startedAt: liftStartedAt, peakAt: liftPeakAt, endedAt: time,
+                amplitudeDegrees: highestAngle * 180 / .pi))
+        lastCountTime = time
     }
 
     mutating func finish() -> Int {

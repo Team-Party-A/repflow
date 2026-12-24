@@ -6,6 +6,22 @@ import XCTest
 
 @MainActor
 final class TodayTemplateTests: XCTestCase {
+    func testShelfIndicatorTracksViewportAndClampsBounce() {
+        func position(_ width: CGFloat, _ x: CGFloat) -> TemplateScrollPosition? {
+            TemplateScrollPosition(
+                contentWidth: 600, viewport: CGRect(x: x, y: 0, width: width, height: 100))
+        }
+        XCTAssertNil(position(600, 0))
+        XCTAssertNil(position(700, 0))
+        XCTAssertNil(position(0, 0))
+        XCTAssertEqual(position(300, -30)?.offset, 0)
+        XCTAssertEqual(position(300, 150)?.width, 150)
+        XCTAssertEqual(position(300, 150)?.offset, 75)
+        XCTAssertEqual(position(300, 320)?.offset, 150)
+        XCTAssertEqual(position(60, 540)?.width, 24)
+        XCTAssertEqual(position(60, 540)?.offset, 36)
+    }
+
     func testMondayBoundaryAndIncompleteWeek() throws {
         let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
         var calendar = Calendar(identifier: .gregorian)
@@ -29,6 +45,17 @@ final class TodayTemplateTests: XCTestCase {
         let empty = TrainingWeek(sessions: [], now: now, calendar: calendar)
         XCTAssertEqual(empty.streak, 0)
         XCTAssertEqual(empty.minutes, 0)
+    }
+
+    // #186 真机走查：3.6 分钟的训练在详情、列表、趋势页按四舍五入显示 4，今天页不能显示 3
+    func testWeeklyMinutesRoundLikeOtherDurationDisplays() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let now = try XCTUnwrap(
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 20)))
+        let session: (start: Date, end: Date?) = (now.addingTimeInterval(-216), now)
+        let week = TrainingWeek(sessions: [session], now: now, calendar: calendar)
+        XCTAssertEqual(week.minutes, 4)
     }
 
     func testTemplateOwnershipAndPrefillSnapshots() throws {

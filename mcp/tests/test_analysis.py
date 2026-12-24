@@ -90,7 +90,7 @@ def test_stats_by_exercise_sorted_by_sets_then_reps():
     ]
     assert groups[0] == {
         "exercise_id": "bench_press",
-        "name": "卧推",
+        "name": "杠铃卧推",
         "workouts": 2,
         "sets": 3,
         "reps": 22,
@@ -103,14 +103,14 @@ def test_stats_by_muscle_primary_full_secondary_half():
     stats = analysis.workout_stats(sample_workouts(), "muscle")
     muscles = {g["muscle"]: g for g in stats["groups"]}
     assert list(muscles) == ["chest", "back", "shoulders", "arms", "legs", "core"]
-    # 卧推 3 组：胸 3 组；肩、臂各计一半
+    # 杠铃卧推 3 组：胸 3 组；肩、臂各计一半
     assert muscles["chest"]["sets"] == 3
     assert muscles["chest"]["reps"] == 22
     assert muscles["chest"]["volume_kg"] == 1335
-    # 肩：卧推次肌群 1.5 组 + 引体向上次肌群 0.5 组
+    # 肩：杠铃卧推次肌群 1.5 组 + 引体向上次肌群 0.5 组
     assert muscles["shoulders"]["sets"] == 2
     assert muscles["shoulders"]["reps"] == 11 + 5
-    # 臂：卧推 1.5 + 引体 0.5 + 哑铃弯举主肌群 1
+    # 臂：杠铃卧推 1.5 + 引体 0.5 + 哑铃弯举主肌群 1
     assert muscles["arms"]["sets"] == 3
     assert muscles["back"]["sets"] == 1 and muscles["back"]["volume_kg"] == 0
     assert muscles["legs"]["sets"] == 0 and muscles["legs"]["workouts"] == 0

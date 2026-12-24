@@ -17,6 +17,39 @@ final class ManualTrainingTests: XCTestCase {
         try FileManager.default.removeItem(at: fileURL.deletingLastPathComponent())
     }
 
+    func testAutomaticSetNumberAdvancesOnlyAfterSave() throws {
+        let training = ManualTraining(fileURL: fileURL)
+        XCTAssertEqual(training.currentSetNumber, 1)
+        training.startSet(exerciseID: "dumbbell_curl", automaticCurl: true)
+        XCTAssertEqual(training.currentSetNumber, 1)
+        let id = try XCTUnwrap(training.current?.candidate?.id)
+        training.freezeAutomaticCount(setID: id, estimate: 5, at: Date())
+        XCTAssertEqual(training.currentSetNumber, 1)
+        training.saveSet()
+        XCTAssertEqual(training.currentSetNumber, 2)
+        training.startSet(exerciseID: "dumbbell_curl", automaticCurl: true)
+        XCTAssertEqual(training.phase, .active)
+        XCTAssertEqual(training.currentSetNumber, 2)
+        training.discardSet()
+        XCTAssertEqual(training.currentSetNumber, 2)
+        training.finishWorkout()
+        training.prepareNewWorkout()
+        XCTAssertEqual(training.currentSetNumber, 1)
+    }
+
+    func testWeightButtonsPreserveExactInputAndDistinguishZeroFromBlank() throws {
+        var text = ""
+        for _ in 0..<10 { text = try XCTUnwrap(WeightAdjustment.increase.applying(to: text)) }
+        XCTAssertEqual(try SetInput.weightGrams(from: text), 5000)
+        XCTAssertEqual(WeightAdjustment.decrease.applying(to: "5.125"), "4.625")
+        XCTAssertEqual(WeightAdjustment.decrease.applying(to: "0.25"), "0")
+        XCTAssertEqual(WeightAdjustment.decrease.applying(to: "0"), "")
+        XCTAssertNil(WeightAdjustment.decrease.applying(to: ""))
+        XCTAssertEqual(WeightAdjustment.increase.applying(to: "999.9"), "1000")
+        XCTAssertNil(WeightAdjustment.increase.applying(to: "1000"))
+        XCTAssertNil(WeightAdjustment.increase.applying(to: "1.2.3"))
+    }
+
     func testAllSharedExercisesCanCompleteManualSetsWithoutDuplicateSaves() throws {
         let training = ManualTraining(fileURL: fileURL)
         XCTAssertTrue(training.storageReady)
