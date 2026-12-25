@@ -11,6 +11,7 @@
 | `feature/<模块>-<简述>` | 单个功能，如 `feature/watch-rep-counter` | 从 `dev` 拉出，完成后经 PR 合回 `dev` |
 | `bugfix/<简述>` | 修复 bug | 从 `dev` 拉出，完成后经 PR 合回 `dev` |
 | `release/vX.Y` | 阶段检查前冻结用 | 只修 bug，合入 `main` 和 `dev` |
+| `deploy` | 课程最终交付代码 | 从 `main` 的发布标签切出，内容与该版本一致，不在其上开发 |
 
 - `<模块>` 取值与提交信息的 scope 一致：`watch`、`ios`、`backend`、`web`、`ml`、`deploy`、`docs`。
 - `main` 和 `dev` 由 ruleset `protect-dev-main` 保护，必须经过 PR、至少 1 名非作者批准、只允许 squash 合并，禁止强制推送和删除。当前必需检查为 `gitleaks`，Apple 与 Backend 门禁由组长验收后加入 ruleset。
